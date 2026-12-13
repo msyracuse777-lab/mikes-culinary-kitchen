@@ -5,10 +5,19 @@
    Gemini Structured JSON + Vision • 4-Burner/2-Oven Deck • Hands-Free Voice
    ============================================================================ */
 
-const DEFAULT_MODEL = "gemini-4-hydrogen";
-const FALLBACK_MODEL = "gemini-3.8-flash";
+const DEFAULT_MODEL = "gemini-3-flash-preview";
+const FALLBACK_MODEL = "gemini-2.5-flash";
 const DEFAULT_COLLECTION = "mikes_culinary_kitchen";
 const LS_PREFIX = "mikes_culinary_kitchen_v3_";
+
+const STATIC_MODEL_OPTIONS = [
+  { id: "gemini-3-flash-preview", label: "gemini-3-flash-preview (Gemini 3 Flash — Fast & Vision)" },
+  { id: "gemini-3-pro-preview", label: "gemini-3-pro-preview (Gemini 3 Pro — Deep Reasoning)" },
+  { id: "gemini-2.5-flash", label: "gemini-2.5-flash (Stable Fallback — Fast & Vision)" },
+  { id: "gemini-2.5-pro", label: "gemini-2.5-pro (Stable Deep Culinary Reasoning)" }
+];
+
+const INVALID_MODEL_RE = /^(gemini-1\.|gemini-2\.0|gemini-4-hydrogen|gemini-3\.8-flash)/i;
 
 const STARTER_RECIPES = [
   {
@@ -116,6 +125,12 @@ const esc = (s) => String(s ?? "")
   .replace(/"/g, "&quot;");
 
 const uid = (prefix = "rcp") => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+function sanitizeModelId(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean || INVALID_MODEL_RE.test(clean)) return DEFAULT_MODEL;
+  return clean;
+}
 
 function fmtQty(n) {
   const num = Number(n);
@@ -1391,7 +1406,7 @@ class MikesCulinaryKitchen extends HTMLElement {
   async init(config = {}) {
     this.config = {
       appName: config.appName || "Mike's Culinary Kitchen",
-      model: config.model || localStorage.getItem(`${LS_PREFIX}model`) || DEFAULT_MODEL,
+      model: sanitizeModelId(config.model || localStorage.getItem(`${LS_PREFIX}model`) || DEFAULT_MODEL),
       getApiKey: config.getApiKey || (() => ""),
       collectionPrefix: config.collectionPrefix || DEFAULT_COLLECTION,
       firestore: config.firestore || null,
@@ -1464,11 +1479,47 @@ class MikesCulinaryKitchen extends HTMLElement {
   getSavedApiKey() {
     const fromCfg = typeof this.config.getApiKey === "function" ? String(this.config.getApiKey() || "").trim() : "";
     if (fromCfg) return fromCfg;
-    for (const k of [`${LS_PREFIX}gemini_api_key`, "mikes_culinary_kitchen_v1_gemini_api_key", "terrasole_gemini_api_key", "gemini_api_key", "GEMINI_API_KEY"]) {
+    for (const k of [`${LS_PREFIX}gemini_api_key`, "mikes_culinary_kitchen_v2_gemini_api_key", "mikes_culinary_kitchen_v1_gemini_api_key", "terrasole_gemini_api_key", "gemini_api_key", "GEMINI_API_KEY"]) {
       const v = String(localStorage.getItem(k) || "").trim();
       if (v) return v;
     }
     return "";
+  }
+
+  async loadLiveModelsIntoSelect() {
+    const apiKey = this.getSavedApiKey();
+    const sel = this.shadowRoot?.querySelector("#set-model");
+    if (!apiKey || !sel) return;
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const rawModels = Array.isArray(data?.models) ? data.models : [];
+      const usable = rawModels
+        .filter(m =>
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes("generateContent") &&
+          typeof m.name === "string" &&
+          /^models\/gemini-(2\.5|[3-9])/.test(m.name) &&
+          !/(embedding|tts|image|audio|live|computer-use|robotics|deep-research)/i.test(m.name)
+        )
+        .map(m => {
+          const id = m.name.replace(/^models\//, "");
+          return {
+            id,
+            label: m.displayName ? `${m.displayName} (${id})` : id
+          };
+        });
+      if (!usable.length) return;
+      usable.sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
+      const liveSel = this.shadowRoot?.querySelector("#set-model");
+      if (!liveSel) return;
+      const current = sanitizeModelId(localStorage.getItem(`${LS_PREFIX}model`) || this.config.model || DEFAULT_MODEL);
+      const selectedId = usable.some(m => m.id === current) ? current : usable[0].id;
+      liveSel.innerHTML = usable.map(m =>
+        `<option value="${esc(m.id)}" ${m.id === selectedId ? "selected" : ""}>${esc(m.label)}</option>`
+      ).join("");
+    } catch (_) {}
   }
 
   async callGeminiJSON(promptText, imageObj = null) {
@@ -1483,7 +1534,7 @@ class MikesCulinaryKitchen extends HTMLElement {
       parts.push({ inlineData: { mimeType: imageObj.mimeType || "image/jpeg", data: imageObj.base64 } });
     }
 
-    const activeModel = localStorage.getItem(`${LS_PREFIX}model`) || this.config.model || DEFAULT_MODEL;
+    const activeModel = sanitizeModelId(localStorage.getItem(`${LS_PREFIX}model`) || this.config.model || DEFAULT_MODEL);
     const models = [...new Set([activeModel, DEFAULT_MODEL, FALLBACK_MODEL])];
     let lastErr = null;
 
@@ -2471,7 +2522,11 @@ Return ONLY valid JSON:
 
     if (m.type === "settings") {
       const savedKey = this.getSavedApiKey();
-      const savedModel = localStorage.getItem(`${LS_PREFIX}model`) || this.config.model || DEFAULT_MODEL;
+      const savedModel = sanitizeModelId(localStorage.getItem(`${LS_PREFIX}model`) || this.config.model || DEFAULT_MODEL);
+      const modelOptions = STATIC_MODEL_OPTIONS.some(o => o.id === savedModel)
+        ? STATIC_MODEL_OPTIONS
+        : [{ id: savedModel, label: `${savedModel} (Saved)` }, ...STATIC_MODEL_OPTIONS];
+
       host.innerHTML = `
         <div class="modal-backdrop" data-modal-backdrop="1">
           <div class="modal-box" role="dialog" aria-modal="true">
@@ -2493,9 +2548,7 @@ Return ONLY valid JSON:
               <div>
                 <label class="field-label">Gemini Model</label>
                 <select id="set-model">
-                  <option value="gemini-2.5-flash" ${savedModel === "gemini-2.5-flash" ? "selected" : ""}>gemini-2.5-flash (Fast & Vision Recommended)</option>
-                  <option value="gemini-2.5-pro" ${savedModel === "gemini-2.5-pro" ? "selected" : ""}>gemini-2.5-pro (Deep Culinary Reasoning)</option>
-                  <option value="gemini-2.0-flash" ${savedModel === "gemini-2.0-flash" ? "selected" : ""}>gemini-2.0-flash (Fallback)</option>
+                  ${modelOptions.map(o => `<option value="${esc(o.id)}" ${savedModel === o.id ? "selected" : ""}>${esc(o.label)}</option>`).join("")}
                 </select>
               </div>
 
@@ -2517,6 +2570,7 @@ Return ONLY valid JSON:
           </div>
         </div>
       `;
+      this.loadLiveModelsIntoSelect();
       return;
     }
 
@@ -2830,7 +2884,7 @@ Return ONLY valid JSON:
       }
       if (btn.dataset.saveSettings) {
         const k = String(root.querySelector("#set-api-key")?.value || "").trim();
-        const mod = String(root.querySelector("#set-model")?.value || DEFAULT_MODEL).trim();
+        const mod = sanitizeModelId(root.querySelector("#set-model")?.value || DEFAULT_MODEL);
         if (k) localStorage.setItem(`${LS_PREFIX}gemini_api_key`, k);
         localStorage.setItem(`${LS_PREFIX}model`, mod);
         this.config.model = mod;
