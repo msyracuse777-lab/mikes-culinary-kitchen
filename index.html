@@ -51,5 +51,61 @@
       firebaseConfig: FIREBASE_CONFIG
     });
   </script>
+  <script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
+  import {
+    getAuth,
+    GoogleAuthProvider,
+    signInWithPopup,
+    signOut,
+    onAuthStateChanged
+  } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
+  import {
+    initializeFirestore,
+    persistentLocalCache,
+    persistentMultipleTabManager,
+    collection,
+    doc,
+    setDoc,
+    deleteDoc,
+    onSnapshot,
+    serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyCWeWB3QxV4C4Lghbb3VX2l4co9Z4j_19s",
+    authDomain: "mikes-culinary-kitchen.firebaseapp.com",
+    projectId: "mikes-culinary-kitchen",
+    storageBucket: "mikes-culinary-kitchen.firebasestorage.app",
+    messagingSenderId: "649718156140",
+    appId: "1:649718156140:web:fe28a815945d800a96c149",
+    measurementId: "G-DXY7LBL0TB"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = initializeFirestore(app, {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager()
+    })
+  });
+  const provider = new GoogleAuthProvider();
+
+  window.kitchen = {
+    auth,
+    db,
+    signIn: () => signInWithPopup(auth, provider),
+    signOut: () => signOut(auth),
+    onAuth: (fn) => onAuthStateChanged(auth, fn),
+    save: (col, id, data) =>
+      setDoc(doc(db, col, id), { ...data, updatedAt: serverTimestamp() }, { merge: true }),
+    remove: (col, id) => deleteDoc(doc(db, col, id)),
+    watch: (col, fn) =>
+      onSnapshot(collection(db, col), (snap) =>
+        fn(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      )
+  };
+</script>
+
 </body>
 </html>
