@@ -1,14 +1,16 @@
 /* ============================================================================
-   MIKE'S CULINARY KITCHEN — v2.0 (CARBON & SOLAR AMBER STANDALONE ES MODULE)
-   Collapsible Side Nav Rail • Sharp-Edge Geometry • Animated Modals & Dialogs
-   Isolated Shadow DOM • Firestore v13 + localStorage + JSON Backup
-   Gemini Structured JSON + Vision • 4-Burner/2-Oven Deck • Hands-Free Voice
+   MIKE'S CULINARY KITCHEN — v2.3 (CARBON & SOLAR AMBER STANDALONE ES MODULE)
+   Phase A Core Engine: Live Firestore onSnapshot Sync • UTC endsAt Timers
+   House Kitchen Profile Injection • PWA Offline Support • Shadow DOM
    ============================================================================ */
 
 const DEFAULT_MODEL = "gemini-3-flash-preview";
 const FALLBACK_MODEL = "gemini-2.5-flash";
 const DEFAULT_COLLECTION = "mikes_culinary_kitchen";
 const LS_PREFIX = "mikes_culinary_kitchen_v3_";
+
+const DEFAULT_HOUSE_PROFILE =
+  "Dual-oven home kitchen (Oven 1 + Oven 2 + 4 burners). Favor high-protein density, lean cuts, bone broth over heavy cream, kosher salt, fresh herbs, clean acid balance, and restaurant-grade technique. Always provide dual US measurements and exact gram weights.";
 
 const STATIC_MODEL_OPTIONS = [
   { id: "gemini-3-flash-preview", label: "gemini-3-flash-preview (Gemini 3 Flash — Fast & Vision)" },
@@ -85,12 +87,12 @@ const STARTER_RECIPES = [
 ];
 
 const DEFAULT_STATIONS = [
-  { id: "st_fl", label: "Front Left", kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, alert: false },
-  { id: "st_bl", label: "Back Left", kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, alert: false },
-  { id: "st_fr", label: "Front Right", kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, alert: false },
-  { id: "st_br", label: "Back Right", kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, alert: false },
-  { id: "st_o1", label: "Oven 1", kind: "oven", tempF: 400, dish: "", totalSec: 0, remainingSec: 0, running: false, alert: false },
-  { id: "st_o2", label: "Oven 2", kind: "oven", tempF: 350, dish: "", totalSec: 0, remainingSec: 0, running: false, alert: false }
+  { id: "st_fl", label: "Front Left", kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, endsAt: 0, alert: false },
+  { id: "st_bl", label: "Back Left", kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, endsAt: 0, alert: false },
+  { id: "st_fr", label: "Front Right", kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, endsAt: 0, alert: false },
+  { id: "st_br", label: "Back Right", kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, endsAt: 0, alert: false },
+  { id: "st_o1", label: "Oven 1", kind: "oven", tempF: 400, dish: "", totalSec: 0, remainingSec: 0, running: false, endsAt: 0, alert: false },
+  { id: "st_o2", label: "Oven 2", kind: "oven", tempF: 350, dish: "", totalSec: 0, remainingSec: 0, running: false, endsAt: 0, alert: false }
 ];
 
 const AISLE_ORDER = [
@@ -130,6 +132,52 @@ function sanitizeModelId(raw) {
   const clean = String(raw || "").trim();
   if (!clean || INVALID_MODEL_RE.test(clean)) return DEFAULT_MODEL;
   return clean;
+}
+
+function getStationRemainingSec(st, now = Date.now()) {
+  if (st.running && Number(st.endsAt) > 0) {
+    return Math.max(0, Math.ceil((Number(st.endsAt) - now) / 1000));
+  }
+  return Math.max(0, Math.round(Number(st.remainingSec) || 0));
+}
+
+function normalizeStations(list, now = Date.now()) {
+  if (!Array.isArray(list) || !list.length) return DEFAULT_STATIONS.map(s => ({ ...s }));
+  return list.map(raw => {
+    const endsAt = Number(raw?.endsAt) || 0;
+    const wasRunning = Boolean(raw?.running);
+    let running = wasRunning;
+    let remainingSec = Math.max(0, Math.round(Number(raw?.remainingSec) || 0));
+    let alert = Boolean(raw?.alert);
+    let cleanEndsAt = endsAt;
+
+    if (wasRunning && endsAt > 0) {
+      const rem = Math.ceil((endsAt - now) / 1000);
+      if (rem <= 0) {
+        running = false;
+        remainingSec = 0;
+        cleanEndsAt = 0;
+        alert = true;
+      } else {
+        remainingSec = rem;
+      }
+    } else if (wasRunning && endsAt <= 0) {
+      running = false;
+    }
+
+    return {
+      id: String(raw?.id || uid("st")),
+      label: String(raw?.label || "Station"),
+      kind: raw?.kind === "oven" ? "oven" : "burner",
+      tempF: Math.max(0, Number(raw?.tempF) || 0),
+      dish: String(raw?.dish || ""),
+      totalSec: Math.max(remainingSec, Number(raw?.totalSec) || 0),
+      remainingSec,
+      running,
+      endsAt: cleanEndsAt,
+      alert
+    };
+  });
 }
 
 function fmtQty(n) {
@@ -282,12 +330,13 @@ async function compressImageToBase64(file, maxDim = 1400) {
   });
 }
 
-/* --- ISOLATED STORAGE ADAPTER (FIRESTORE v13 + LOCALSTORAGE FALLBACK) --- */
+/* --- LIVE ISOLATED STORAGE ADAPTER (FIRESTORE v13 onSnapshot + LOCALSTORAGE) --- */
 class KitchenStorage {
   constructor(config = {}) {
     this.collectionPrefix = config.collectionPrefix || DEFAULT_COLLECTION;
     this.fs = config.firestore || null;
     this.firebaseConfig = config.firebaseConfig || null;
+    this.clientId = uid("dev");
     this.readyPromise = this.initStandaloneFirebase();
   }
 
@@ -303,7 +352,8 @@ class KitchenStorage {
         doc: fsMod.doc,
         getDocs: fsMod.getDocs,
         setDoc: fsMod.setDoc,
-        deleteDoc: fsMod.deleteDoc
+        deleteDoc: fsMod.deleteDoc,
+        onSnapshot: fsMod.onSnapshot
       };
     } catch (e) {
       console.warn("[KitchenStorage] Standalone Firebase init skipped (using localStorage):", e.message);
@@ -312,6 +362,10 @@ class KitchenStorage {
 
   get hasCloud() {
     return Boolean(this.fs?.db && this.fs?.setDoc && this.fs?.getDocs);
+  }
+
+  get canSubscribe() {
+    return Boolean(this.hasCloud && typeof this.fs?.onSnapshot === "function");
   }
 
   lsKey(name) {
@@ -361,6 +415,61 @@ class KitchenStorage {
     }
   }
 
+  subscribeRecipes(onUpdate, onStatus) {
+    if (!this.canSubscribe) return () => {};
+    try {
+      const colRef = this.fs.collection(this.fs.db, `${this.collectionPrefix}_recipes`);
+      return this.fs.onSnapshot(
+        colRef,
+        (snap) => {
+          onStatus?.(true);
+          if (snap.metadata?.hasPendingWrites) return;
+          const remote = [];
+          snap.forEach(d => remote.push(normalizeRecipe({ ...d.data(), id: d.id })));
+          if (!remote.length) return;
+          remote.sort((a, b) => b.updatedAt - a.updatedAt);
+          this.saveLocal("recipes", remote);
+          onUpdate(remote);
+        },
+        (err) => {
+          console.warn("[KitchenStorage] Recipes live listener paused:", err.message);
+          onStatus?.(false);
+        }
+      );
+    } catch (_) {
+      return () => {};
+    }
+  }
+
+  subscribeMeta(onUpdate, onStatus) {
+    if (!this.canSubscribe) return () => {};
+    try {
+      const colRef = this.fs.collection(this.fs.db, `${this.collectionPrefix}_meta`);
+      return this.fs.onSnapshot(
+        colRef,
+        (snap) => {
+          onStatus?.(true);
+          if (snap.metadata?.hasPendingWrites) return;
+          snap.docChanges().forEach((change) => {
+            if (change.type === "removed") return;
+            const data = change.doc.data() || {};
+            if (data.clientId && data.clientId === this.clientId) return;
+            if (data.payload !== undefined) {
+              this.saveLocal(change.doc.id, data.payload);
+              onUpdate(change.doc.id, data.payload);
+            }
+          });
+        },
+        (err) => {
+          console.warn("[KitchenStorage] Meta live listener paused:", err.message);
+          onStatus?.(false);
+        }
+      );
+    } catch (_) {
+      return () => {};
+    }
+  }
+
   async saveRecipe(recipe, allRecipes) {
     const clean = normalizeRecipe({ ...recipe, updatedAt: Date.now() });
     this.saveLocal("recipes", allRecipes);
@@ -396,7 +505,7 @@ class KitchenStorage {
       try {
         await this.fs.setDoc(
           this.fs.doc(this.fs.db, `${this.collectionPrefix}_meta`, key),
-          { payload, updatedAt: Date.now() },
+          { payload, updatedAt: Date.now(), clientId: this.clientId },
           { merge: true }
         );
       } catch (_) {}
@@ -1353,13 +1462,17 @@ class MikesCulinaryKitchen extends HTMLElement {
     this.recognition = null;
     this.wakeLock = null;
     this.toastTimer = null;
+    this.stationSaveTimer = null;
     this.pendingConfirmFn = null;
+    this.unsubs = [];
+    this.pendingRemoteRender = false;
 
     this.state = {
       tab: "vault",
       sidebarCollapsed: localStorage.getItem(`${LS_PREFIX}sb_collapsed`) === "1",
       mobileNavOpen: false,
-      modal: null, /* { type: "settings" | "editor" | "confirm" | "diff", data: {} } */
+      modal: null,
+      liveConnected: false,
 
       recipes: [],
       search: "",
@@ -1374,11 +1487,12 @@ class MikesCulinaryKitchen extends HTMLElement {
       busy: false,
       busyLabel: "",
 
-      /* AI Studio */
+      /* AI Studio & House Profile */
       aiMode: "generate",
       aiPrompt: "",
       aiPhoto: null,
       aiDraft: null,
+      houseProfile: DEFAULT_HOUSE_PROFILE,
 
       /* Burners & Ovens */
       stations: DEFAULT_STATIONS.map(s => ({ ...s })),
@@ -1414,24 +1528,25 @@ class MikesCulinaryKitchen extends HTMLElement {
     };
     this.storage = new KitchenStorage(this.config);
 
-    const [recipes, savedGrocery, savedStations, savedSchedule] = await Promise.all([
+    const [recipes, savedGrocery, savedStations, savedSchedule, savedProfile] = await Promise.all([
       this.storage.loadRecipes(),
       this.storage.loadMeta("grocery", []),
       this.storage.loadMeta("stations", null),
-      this.storage.loadMeta("oven_schedule", null)
+      this.storage.loadMeta("oven_schedule", null),
+      this.storage.loadMeta("house_profile", DEFAULT_HOUSE_PROFILE)
     ]);
 
     this.state.recipes = recipes;
     this.state.selectedRecipeId = recipes[0]?.id || "";
     this.state.groceryItems = Array.isArray(savedGrocery) ? savedGrocery : [];
-    if (Array.isArray(savedStations) && savedStations.length) {
-      this.state.stations = savedStations.map(s => ({ ...s, running: false, alert: false }));
-    }
+    this.state.stations = normalizeStations(savedStations);
     this.state.ovenSchedule = savedSchedule;
+    this.state.houseProfile = typeof savedProfile === "string" ? savedProfile : DEFAULT_HOUSE_PROFILE;
 
     this.render();
     this.bindRootEvents();
     this.startGlobalClock();
+    this.attachLiveSync();
 
     this._onKeyDown = (ev) => {
       if (ev.key === "Escape") {
@@ -1439,12 +1554,91 @@ class MikesCulinaryKitchen extends HTMLElement {
         else if (this.state.mobileNavOpen) { this.state.mobileNavOpen = false; this.render(); }
       }
     };
+    this._onVisibility = () => {
+      if (!document.hidden) this.syncTimerTick();
+    };
     document.addEventListener("keydown", this._onKeyDown);
+    document.addEventListener("visibilitychange", this._onVisibility);
+  }
+
+  attachLiveSync() {
+    this.unsubs.forEach(fn => { try { fn(); } catch (_) {} });
+    this.unsubs = [];
+    if (!this.storage?.canSubscribe) return;
+
+    const setLive = (flag) => {
+      if (this.state.liveConnected !== flag) {
+        this.state.liveConnected = flag;
+        this.patchSyncPill();
+      }
+    };
+
+    const unsubRecipes = this.storage.subscribeRecipes((remoteRecipes) => {
+      this.state.recipes = remoteRecipes;
+      if (!this.state.recipes.some(r => r.id === this.state.selectedRecipeId)) {
+        this.state.selectedRecipeId = remoteRecipes[0]?.id || "";
+      }
+      this.safeRender();
+    }, setLive);
+
+    const unsubMeta = this.storage.subscribeMeta((docId, payload) => {
+      if (docId === "grocery" && Array.isArray(payload)) {
+        this.state.groceryItems = payload;
+        if (this.state.tab === "grocery") this.safeRender();
+      } else if (docId === "stations" && Array.isArray(payload)) {
+        this.state.stations = normalizeStations(payload);
+        this.patchTimerDisplays();
+        if (this.state.tab === "timers") this.safeRender();
+      } else if (docId === "oven_schedule") {
+        this.state.ovenSchedule = payload;
+        if (this.state.tab === "timers") this.safeRender();
+      } else if (docId === "house_profile" && typeof payload === "string") {
+        this.state.houseProfile = payload;
+      }
+    }, setLive);
+
+    this.unsubs.push(unsubRecipes, unsubMeta);
+  }
+
+  isUserEditing() {
+    if (this.state.modal) return true;
+    const active = this.shadowRoot?.activeElement;
+    if (!active) return false;
+    return /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+  }
+
+  safeRender() {
+    if (this.isUserEditing()) {
+      this.pendingRemoteRender = true;
+      this.patchTimerDisplays();
+      return;
+    }
+    this.pendingRemoteRender = false;
+    this.render();
+  }
+
+  patchSyncPill() {
+    const pill = this.shadowRoot?.querySelector("#sync-pill-label");
+    if (!pill) return;
+    pill.textContent = this.state.liveConnected
+      ? "Live Sync · Firestore"
+      : (this.storage?.hasCloud ? "Firestore + Local" : "Local Vault");
+  }
+
+  scheduleStationSave() {
+    clearTimeout(this.stationSaveTimer);
+    this.stationSaveTimer = setTimeout(() => {
+      this.storage.saveMeta("stations", this.state.stations);
+    }, 420);
   }
 
   disconnectedCallback() {
     if (this.tickHandle) clearInterval(this.tickHandle);
+    if (this.stationSaveTimer) clearTimeout(this.stationSaveTimer);
     if (this._onKeyDown) document.removeEventListener("keydown", this._onKeyDown);
+    if (this._onVisibility) document.removeEventListener("visibilitychange", this._onVisibility);
+    this.unsubs.forEach(fn => { try { fn(); } catch (_) {} });
+    this.unsubs = [];
     this.stopVoice();
     this.releaseWakeLock();
   }
@@ -1472,10 +1666,14 @@ class MikesCulinaryKitchen extends HTMLElement {
       this.state.modal = null;
       this.pendingConfirmFn = null;
       this.renderModal();
+      if (this.pendingRemoteRender) {
+        this.pendingRemoteRender = false;
+        this.render();
+      }
     }, 155);
   }
 
-  /* --- API KEY & GEMINI STRUCTURED JSON --- */
+  /* --- API KEY, HOUSE PROFILE & GEMINI STRUCTURED JSON --- */
   getSavedApiKey() {
     const fromCfg = typeof this.config.getApiKey === "function" ? String(this.config.getApiKey() || "").trim() : "";
     if (fromCfg) return fromCfg;
@@ -1484,6 +1682,12 @@ class MikesCulinaryKitchen extends HTMLElement {
       if (v) return v;
     }
     return "";
+  }
+
+  getHouseProfileBlock() {
+    const p = String(this.state.houseProfile || "").trim();
+    if (!p) return "";
+    return `\nHouse Kitchen Profile (always apply unless explicitly overridden):\n${p}\n`;
   }
 
   async loadLiveModelsIntoSelect() {
@@ -1582,40 +1786,49 @@ class MikesCulinaryKitchen extends HTMLElement {
     return this.state.recipes.find(r => r.id === this.state.selectedRecipeId) || this.state.recipes[0] || null;
   }
 
-  /* --- GLOBAL MULTI-BURNER & OVEN CLOCK --- */
+  /* --- GLOBAL MULTI-BURNER & OVEN UTC EPOCH CLOCK --- */
   startGlobalClock() {
     if (this.tickHandle) clearInterval(this.tickHandle);
-    this.tickHandle = setInterval(() => {
-      let anyRunning = false;
-      let triggeredAlert = false;
+    this.tickHandle = setInterval(() => this.syncTimerTick(), 1000);
+  }
 
-      for (const st of this.state.stations) {
-        if (st.running && st.remainingSec > 0) {
-          anyRunning = true;
-          st.remainingSec -= 1;
-          if (st.remainingSec <= 0) {
-            st.remainingSec = 0;
-            st.running = false;
-            st.alert = true;
-            triggeredAlert = true;
-          }
+  syncTimerTick() {
+    const now = Date.now();
+    let anyRunning = false;
+    let triggeredAlert = false;
+
+    for (const st of this.state.stations) {
+      if (st.running) {
+        anyRunning = true;
+        const rem = getStationRemainingSec(st, now);
+        st.remainingSec = rem;
+        if (rem <= 0) {
+          st.remainingSec = 0;
+          st.running = false;
+          st.endsAt = 0;
+          st.alert = true;
+          triggeredAlert = true;
         }
       }
+    }
 
-      if (triggeredAlert) {
-        playKitchenChime();
-        this.toast("ALERT: Station timer complete");
-        if (this.state.tab === "timers") this.render();
-      }
-      if (anyRunning || triggeredAlert) this.patchTimerDisplays();
-    }, 1000);
+    if (triggeredAlert) {
+      playKitchenChime();
+      this.toast("ALERT: Station timer complete");
+      this.storage.saveMeta("stations", this.state.stations);
+      if (this.state.tab === "timers") this.safeRender();
+    }
+    if (anyRunning || triggeredAlert) this.patchTimerDisplays();
   }
 
   patchTimerDisplays() {
     const root = this.shadowRoot;
+    const now = Date.now();
     for (const st of this.state.stations) {
+      const rem = getStationRemainingSec(st, now);
+      st.remainingSec = rem;
       const clock = root.querySelector(`[data-clock-id="${st.id}"]`);
-      if (clock) clock.textContent = fmtClock(st.remainingSec);
+      if (clock) clock.textContent = fmtClock(rem);
     }
     const active = this.state.stations.filter(s => s.running || s.alert || s.remainingSec > 0);
     const badge = root.querySelector("#sb-timer-badge");
@@ -1648,11 +1861,12 @@ class MikesCulinaryKitchen extends HTMLElement {
     target.totalSec = sec;
     target.remainingSec = sec;
     target.running = true;
+    target.endsAt = Date.now() + sec * 1000;
     target.alert = false;
     if (dishLabel) target.dish = dishLabel.slice(0, 42);
     this.storage.saveMeta("stations", this.state.stations);
     this.patchTimerDisplays();
-    this.toast(`${mins}m armed on ${target.label}`);
+    this.toast(`${mins}m armed on ${target.label} (synced)`);
   }
 
   /* --- HANDS-FREE VOICE ENGINE --- */
@@ -1769,7 +1983,7 @@ class MikesCulinaryKitchen extends HTMLElement {
     this.state.wakeLockOn = false;
   }
 
-  /* --- AI WORKFLOWS --- */
+  /* --- AI WORKFLOWS (WITH HOUSE PROFILE INJECTION) --- */
   async runAiGenerateOrImport() {
     const promptInput = this.state.aiPrompt.trim();
     if (!promptInput && !this.state.aiPhoto) {
@@ -1782,7 +1996,7 @@ class MikesCulinaryKitchen extends HTMLElement {
         ? "Analyze the attached cookbook page, handwritten recipe, or fridge/ingredient photo. Extract or create one complete chef-grade recipe with exact US qty/unit AND gram weights."
         : "Create one complete, restaurant-caliber home recipe based on the user's request. Include exact US qty/unit AND gram weights for every ingredient.";
 
-    const schemaPrompt = `${modeDesc}
+    const schemaPrompt = `${modeDesc}${this.getHouseProfileBlock()}
 User input: ${promptInput || "(See attached photo)"}
 
 Return ONLY valid JSON matching this exact shape:
@@ -1824,7 +2038,7 @@ Return ONLY valid JSON matching this exact shape:
       this.toast("Enter a swap or riff directive first.");
       return;
     }
-    const prompt = `You are a culinary R&D chef. Rebalance this recipe for the requested swap or riff while preserving salt/acid/fat/heat balance and adjusting cook times accurately.
+    const prompt = `You are a culinary R&D chef. Rebalance this recipe for the requested swap or riff while preserving salt/acid/fat/heat balance and adjusting cook times accurately.${this.getHouseProfileBlock()}
 Original Recipe JSON: ${JSON.stringify(rcp)}
 User Request: "${request}"
 
@@ -1867,7 +2081,7 @@ Return ONLY valid JSON:
   async runMacroOptimizer() {
     const rcp = this.getSelectedRecipe();
     if (!rcp) return;
-    const prompt = `Optimize this recipe to target approximately ${this.state.macroGoalProtein}g protein and <= ${this.state.macroGoalCalories} calories per serving without sacrificing restaurant-quality flavor. Provide dual US + gram weights.
+    const prompt = `Optimize this recipe to target approximately ${this.state.macroGoalProtein}g protein and <= ${this.state.macroGoalCalories} calories per serving without sacrificing restaurant-quality flavor. Provide dual US + gram weights.${this.getHouseProfileBlock()}
 Recipe JSON: ${JSON.stringify(rcp)}
 
 Return ONLY valid JSON:
@@ -1914,7 +2128,7 @@ Return ONLY valid JSON:
     }
     const prompt = `You are an executive chef scheduling a home kitchen. Build a reverse-engineered master timeline ending cleanly at serving time ${this.state.serveTime}.
 Available Equipment: ${this.state.ovenCount} oven(s) (Oven 1${this.state.ovenCount >= 2 ? ", Oven 2" : ""}) and 4 stovetop burners (Front Left, Back Left, Front Right, Back Right).
-Resolve oven temperature conflicts (assign distinct temps across Oven 1 and Oven 2, use covered baking/rack sharing, and schedule resting windows so everything lands hot).
+Resolve oven temperature conflicts (assign distinct temps across Oven 1 and Oven 2, use covered baking/rack sharing, and schedule resting windows so everything lands hot).${this.getHouseProfileBlock()}
 
 Selected Recipes: ${JSON.stringify(chosen.map(r => ({
   title: r.title, prepMins: r.prepMins, cookMins: r.cookMins, ovenTempF: r.ovenTempF, notes: r.notes
@@ -1986,8 +2200,9 @@ Return ONLY valid JSON:
   exportVaultJson() {
     const payload = {
       app: this.config.appName,
-      version: "2.0",
+      version: "2.3",
       exportedAt: new Date().toISOString(),
+      houseProfile: this.state.houseProfile,
       recipes: this.state.recipes,
       groceryItems: this.state.groceryItems
     };
@@ -2014,6 +2229,10 @@ Return ONLY valid JSON:
           await this.storage.saveRecipe(clean, this.state.recipes);
           added++;
         }
+      }
+      if (typeof parsed.houseProfile === "string" && parsed.houseProfile.trim()) {
+        this.state.houseProfile = parsed.houseProfile.trim();
+        await this.storage.saveMeta("house_profile", this.state.houseProfile);
       }
       this.toast(`Imported ${added} recipe${added === 1 ? "" : "s"}`);
       this.closeModal();
@@ -2261,11 +2480,12 @@ Return ONLY valid JSON:
 
   renderTimersAndOvens() {
     const sched = this.state.ovenSchedule;
+    const now = Date.now();
     return `
       <div class="section-head">
         <div>
           <h2>Burners & Dual-Oven Command</h2>
-          <div class="muted">4 independent burners + dual-oven telemetry clocks + AI Multi-Oven Conflict Resolver.</div>
+          <div class="muted">Live UTC-synced 4-burner & dual-oven clocks + AI Multi-Oven Conflict Resolver.</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-sm" data-add-station="1">+ Custom Timer</button>
@@ -2274,7 +2494,9 @@ Return ONLY valid JSON:
       </div>
 
       <div class="station-grid" style="margin-bottom:22px;">
-        ${this.state.stations.map(st => `
+        ${this.state.stations.map(st => {
+          const rem = getStationRemainingSec(st, now);
+          return `
           <div class="station-card ${st.kind} ${st.running ? "running" : ""} ${st.alert ? "alert" : ""}">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <strong style="font-family:var(--mono);font-size:0.86rem;letter-spacing:0.06em;text-transform:uppercase;">
@@ -2288,7 +2510,7 @@ Return ONLY valid JSON:
               ` : `<span class="badge">Burner</span>`}
             </div>
             <input type="text" data-st-dish="${esc(st.id)}" placeholder="Assign dish / pan…" value="${esc(st.dish)}" style="padding:7px 10px;font-size:0.84rem;">
-            <div class="clock-big" data-clock-id="${esc(st.id)}">${fmtClock(st.remainingSec)}</div>
+            <div class="clock-big" data-clock-id="${esc(st.id)}">${fmtClock(rem)}</div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:center;">
               <button class="btn btn-sm" data-st-add="${esc(st.id)}" data-mins="1">+1m</button>
               <button class="btn btn-sm" data-st-add="${esc(st.id)}" data-mins="5">+5m</button>
@@ -2302,7 +2524,8 @@ Return ONLY valid JSON:
               <button class="btn btn-sm" data-st-reset="${esc(st.id)}">Clear</button>
             </div>
           </div>
-        `).join("")}
+        `;
+        }).join("")}
       </div>
 
       <div class="card">
@@ -2552,10 +2775,15 @@ Return ONLY valid JSON:
                 </select>
               </div>
 
+              <div>
+                <label class="field-label">House Kitchen Profile (Auto-Injected Into All AI Prompts · Cloud Synced)</label>
+                <textarea id="set-house-profile" style="min-height:84px;" placeholder="Equipment, protein targets, flavor rules, dietary notes…">${esc(this.state.houseProfile)}</textarea>
+              </div>
+
               <div style="border-top:1px solid var(--border);padding-top:14px;">
                 <label class="field-label">Storage & Portable JSON Backup</label>
                 <div class="muted" style="margin-bottom:10px;">
-                  Active Backend: <strong style="color:var(--emerald);">${this.storage?.hasCloud ? "Firebase Firestore + Local Mirror" : "Local Browser Vault + Portable JSON"}</strong>
+                  Active Backend: <strong style="color:var(--emerald);">${this.state.liveConnected ? "Firebase Live Sync (onSnapshot) + Offline PWA" : this.storage?.hasCloud ? "Firebase Firestore + Local Mirror" : "Local Browser Vault + Portable JSON"}</strong>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                   <button class="btn btn-sm" data-export-json="1">Export Vault (.json)</button>
@@ -2713,6 +2941,10 @@ Return ONLY valid JSON:
       this.state.mobileNavOpen ? "mobile-open" : ""
     ].filter(Boolean).join(" ");
 
+    const syncLabel = this.state.liveConnected
+      ? "Live Sync · Firestore"
+      : (this.storage?.hasCloud ? "Firestore + Local" : "Local Vault");
+
     this.shadowRoot.innerHTML = `
       <style>${STYLES}</style>
       <div class="${frameClasses}">
@@ -2724,7 +2956,7 @@ Return ONLY valid JSON:
               <div class="sb-mark">MK</div>
               <div class="sb-title-wrap">
                 <div class="sb-title">Mike's Kitchen</div>
-                <div class="sb-sub">Culinary OS v2.0</div>
+                <div class="sb-sub">Culinary OS v2.3</div>
               </div>
             </div>
             <button class="icon-btn desktop-collapse-btn" data-toggle-sidebar="1" title="${this.state.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}">
@@ -2755,13 +2987,13 @@ Return ONLY valid JSON:
             <div class="topbar-row">
               <div class="view-crumb">
                 <button class="icon-btn mobile-menu-btn" data-open-mobile-nav="1" title="Open menu">${ICONS.menu}</button>
-                <span class="crumb-tag">OS // 2.0</span>
+                <span class="crumb-tag">OS // 2.3</span>
                 <span class="crumb-title">${esc(currentLabel)}</span>
               </div>
               <div class="status-group">
                 <span class="sync-pill">
                   <span class="sync-dot"></span>
-                  ${this.storage?.hasCloud ? "Firestore + Local" : "Local Vault"}
+                  <span id="sync-pill-label">${syncLabel}</span>
                 </span>
                 <button class="btn btn-sm" data-open-settings="1">API / Backup</button>
               </div>
@@ -2804,10 +3036,10 @@ Return ONLY valid JSON:
       } else if (t.id === "grocery-custom-input") this.state.groceryCustomItem = t.value;
       else if (t.dataset.stDish) {
         const st = this.state.stations.find(s => s.id === t.dataset.stDish);
-        if (st) { st.dish = t.value; this.storage.saveMeta("stations", this.state.stations); }
+        if (st) { st.dish = t.value; this.scheduleStationSave(); }
       } else if (t.dataset.stTemp) {
         const st = this.state.stations.find(s => s.id === t.dataset.stTemp);
-        if (st) { st.tempF = Number(t.value) || 0; this.storage.saveMeta("stations", this.state.stations); }
+        if (st) { st.tempF = Number(t.value) || 0; this.scheduleStationSave(); }
       }
     });
 
@@ -2878,6 +3110,8 @@ Return ONLY valid JSON:
       if (btn.dataset.toggleKeyVis) {
         const curVal = root.querySelector("#set-api-key")?.value;
         if (curVal !== undefined) localStorage.setItem(`${LS_PREFIX}gemini_api_key`, curVal.trim());
+        const curProf = root.querySelector("#set-house-profile")?.value;
+        if (curProf !== undefined) this.state.houseProfile = curProf;
         this.state.showApiKey = !this.state.showApiKey;
         this.renderModal();
         return;
@@ -2885,10 +3119,13 @@ Return ONLY valid JSON:
       if (btn.dataset.saveSettings) {
         const k = String(root.querySelector("#set-api-key")?.value || "").trim();
         const mod = sanitizeModelId(root.querySelector("#set-model")?.value || DEFAULT_MODEL);
+        const prof = String(root.querySelector("#set-house-profile")?.value ?? "").trim();
         if (k) localStorage.setItem(`${LS_PREFIX}gemini_api_key`, k);
         localStorage.setItem(`${LS_PREFIX}model`, mod);
         this.config.model = mod;
-        this.toast("Settings saved locally");
+        this.state.houseProfile = prof;
+        await this.storage.saveMeta("house_profile", prof);
+        this.toast("Settings & House Profile saved ✓");
         this.closeModal();
         return;
       }
@@ -3036,10 +3273,10 @@ Return ONLY valid JSON:
       }
       if (btn.dataset.runRiff) { await this.runChefRiff(); return; }
 
-      /* Burners & Ovens */
+      /* Burners & Ovens (UTC Epoch Synced) */
       if (btn.dataset.addStation) {
         const num = this.state.stations.length + 1;
-        this.state.stations.push({ id: uid("st"), label: `Aux ${num}`, kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, alert: false });
+        this.state.stations.push({ id: uid("st"), label: `Aux ${num}`, kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, endsAt: 0, alert: false });
         await this.storage.saveMeta("stations", this.state.stations);
         this.render();
         return;
@@ -3062,8 +3299,14 @@ Return ONLY valid JSON:
       if (btn.dataset.stAdd) {
         const st = this.state.stations.find(s => s.id === btn.dataset.stAdd);
         if (st) {
+          const addSec = Number(btn.dataset.mins) * 60;
           st.alert = false;
-          st.remainingSec += Number(btn.dataset.mins) * 60;
+          if (st.running) {
+            st.endsAt = Math.max(Date.now(), Number(st.endsAt) || Date.now()) + addSec * 1000;
+            st.remainingSec = getStationRemainingSec(st);
+          } else {
+            st.remainingSec = getStationRemainingSec(st) + addSec;
+          }
           st.totalSec = Math.max(st.totalSec, st.remainingSec);
           this.storage.saveMeta("stations", this.state.stations);
           this.render();
@@ -3073,9 +3316,20 @@ Return ONLY valid JSON:
       if (btn.dataset.stToggle) {
         const st = this.state.stations.find(s => s.id === btn.dataset.stToggle);
         if (st) {
-          if (st.alert) st.alert = false;
-          else if (st.remainingSec > 0) st.running = !st.running;
-          else this.toast("Add time (+1m / +5m / +15m) before starting.");
+          if (st.alert) {
+            st.alert = false;
+            st.endsAt = 0;
+            st.remainingSec = 0;
+          } else if (st.running) {
+            st.remainingSec = getStationRemainingSec(st);
+            st.running = false;
+            st.endsAt = 0;
+          } else if (st.remainingSec > 0) {
+            st.running = true;
+            st.endsAt = Date.now() + st.remainingSec * 1000;
+          } else {
+            this.toast("Add time (+1m / +5m / +15m) before starting.");
+          }
           this.storage.saveMeta("stations", this.state.stations);
           this.render();
         }
@@ -3084,7 +3338,7 @@ Return ONLY valid JSON:
       if (btn.dataset.stReset) {
         const st = this.state.stations.find(s => s.id === btn.dataset.stReset);
         if (st) {
-          st.running = false; st.alert = false; st.remainingSec = 0; st.totalSec = 0;
+          st.running = false; st.alert = false; st.remainingSec = 0; st.totalSec = 0; st.endsAt = 0;
           this.storage.saveMeta("stations", this.state.stations);
           this.render();
         }
