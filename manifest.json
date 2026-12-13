@@ -1,0 +1,19 @@
+{
+  "name": "Mike's Culinary Kitchen",
+  "short_name": "Mike's Kitchen",
+  "description": "Carbon & Solar Amber Culinary OS with live dual-oven timers, AI synthesis, macro scaling, and aisle-grouped grocery sync.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B0B0D",
+  "theme_color": "#0B0B0D",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
