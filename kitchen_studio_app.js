@@ -5,10 +5,10 @@
    Gemini Structured JSON + Vision • 4-Burner/2-Oven Deck • Hands-Free Voice
    ============================================================================ */
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
-const FALLBACK_MODEL = "gemini-2.0-flash";
+const DEFAULT_MODEL = "gemini-4-hydrogen";
+const FALLBACK_MODEL = "gemini-3.8-flash";
 const DEFAULT_COLLECTION = "mikes_culinary_kitchen";
-const LS_PREFIX = "mikes_culinary_kitchen_v2_";
+const LS_PREFIX = "mikes_culinary_kitchen_v3_";
 
 const STARTER_RECIPES = [
   {
