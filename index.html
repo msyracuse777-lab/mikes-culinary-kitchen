@@ -1,190 +1,331 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0B0B0D" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="mobile-web-app-capable" content="yes" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Mike's Culinary Kitchen</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%230B0B0D'/%3E%3Cpolygon points='8,8 56,8 56,48 48,56 8,56' fill='none' stroke='%23FF6B00' stroke-width='4'/%3E%3Cpath d='M20 44V20l12 13 12-13v24' fill='none' stroke='%23FFB020' stroke-width='4' stroke-linecap='square'/%3E%3C/svg%3E" />
   <style>
-    html, body {
+    :root {
+      --bg: #0f1115;
+      --card: #181b22;
+      --border: #2a2f3a;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #d97706;
+      --accent-hover: #b45309;
+      --ok: #10b981;
+      --err: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
       margin: 0;
       padding: 0;
-      height: 100%;
-      background: #0B0B0D;
-      color: #F1F5F9;
-      overflow-x: hidden;
     }
-    #app {
-      min-height: 100%;
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    header {
+      max-width: 900px;
+      margin: 0 auto 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .sync-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .sync-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .sync-badge.live .sync-dot {
+      background: var(--ok);
+    }
+
+    .sync-badge.error .sync-dot {
+      background: var(--err);
+    }
+
+    main {
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 20px;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr auto;
+      gap: 10px;
+    }
+
+    input, select, textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.95rem;
+    }
+
+    textarea {
+      margin-top: 10px;
+      resize: vertical;
+      min-height: 68px;
+    }
+
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: var(--accent-hover);
+    }
+
+    .item-list {
+      display: grid;
+      gap: 12px;
+    }
+
+    .item-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .item-tag {
+      display: inline-block;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--accent);
+      margin-bottom: 4px;
+      font-weight: 700;
+    }
+
+    .item-title {
+      font-size: 1.05rem;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .item-notes {
+      font-size: 0.9rem;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+
+    .delete-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 6px 10px;
+      font-size: 0.8rem;
+    }
+
+    .delete-btn:hover {
+      border-color: var(--err);
+      color: var(--err);
+      background: transparent;
+    }
+
+    .empty-state {
+      text-align: center;
+      color: var(--muted);
+      padding: 32px 16px;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+    }
+
+    @media (max-width: 640px) {
+      .form-grid {
+        grid-template-columns: 1fr;
+      }
     }
   </style>
 </head>
-  <div id="kitchen-auth-bar" style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:#111;color:#fff;font-family:sans-serif;font-size:14px;">
-  <span id="kitchen-user-status">Not signed in</span>
-  <div>
-    <button id="kitchen-signin-btn" type="button">Sign in with Google</button>
-    <button id="kitchen-signout-btn" type="button" style="display:none;">Sign out</button>
-  </div>
-</div>
-
 <body>
-  <div id="app"></div>
+  <header>
+    <h1>Mike's Culinary Kitchen</h1>
+    <div id="sync-badge" class="sync-badge">
+      <span class="sync-dot"></span>
+      <span id="sync-text">Connecting...</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- ================= YOUR APP CONTENT ================= -->
+    <section class="panel">
+      <form id="kitchen-form">
+        <div class="form-grid">
+          <input id="item-title" type="text" placeholder="Recipe, prep task, or ingredient..." required />
+          <select id="item-category">
+            <option value="Recipe">Recipe</option>
+            <option value="Prep">Prep</option>
+            <option value="Pantry">Pantry</option>
+            <option value="Menu">Menu</option>
+          </select>
+          <button type="submit">Save</button>
+        </div>
+        <textarea id="item-notes" placeholder="Notes, measurements, or timing (optional)"></textarea>
+      </form>
+    </section>
+
+    <section id="item-list" class="item-list">
+      <div class="empty-state">Loading kitchen sync...</div>
+    </section>
+    <!-- ==================================================== -->
+  </main>
 
   <script type="module">
-    import { mountKitchenStudio } from "./kitchen_studio_app.js?v=2.0";
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
+    import {
+      getFirestore,
+      collection,
+      doc,
+      setDoc,
+      deleteDoc,
+      onSnapshot,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
 
-    /* OPTIONAL CLOUD SYNC:
-       To sync recipes across your Galaxy S25 Ultra and Fire HD 10 via Firestore,
-       replace `null` below with your Firebase Web App config object.
-       Data stays isolated in `mikes_culinary_kitchen_recipes` & `mikes_culinary_kitchen_meta`. */
-    const FIREBASE_CONFIG = null;
-    /*
-    const FIREBASE_CONFIG = {
-      apiKey: "YOUR_FIREBASE_API_KEY",
-      authDomain: "YOUR_PROJECT.firebaseapp.com",
-      projectId: "YOUR_PROJECT_ID",
-      storageBucket: "YOUR_PROJECT.firebasestorage.app",
-      messagingSenderId: "YOUR_SENDER_ID",
-      appId: "YOUR_APP_ID"
+    const firebaseConfig = {
+      apiKey: "AIzaSyCWeWB3QxV4C4Lghbb3VX2l4co9Z4j_19s",
+      authDomain: "mikes-culinary-kitchen.firebaseapp.com",
+      projectId: "mikes-culinary-kitchen",
+      storageBucket: "mikes-culinary-kitchen.firebasestorage.app",
+      messagingSenderId: "649718156140",
+      appId: "1:649718156140:web:fe28a815945d800a96c149",
+      measurementId: "G-DXY7LBL0TB"
     };
-    */
 
-    mountKitchenStudio("#app", {
-      appName: "Mike's Culinary Kitchen",
-      collectionPrefix: "mikes_culinary_kitchen",
-      firebaseConfig: FIREBASE_CONFIG
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const itemsCol = collection(db, "kitchen_items");
+
+    // Expose Firestore helpers globally for any additional scripts
+    window.kitchenDB = { db, collection, doc, setDoc, deleteDoc, onSnapshot, serverTimestamp };
+
+    const syncBadge = document.getElementById("sync-badge");
+    const syncText = document.getElementById("sync-text");
+    const form = document.getElementById("kitchen-form");
+    const titleInput = document.getElementById("item-title");
+    const categoryInput = document.getElementById("item-category");
+    const notesInput = document.getElementById("item-notes");
+    const listEl = document.getElementById("item-list");
+
+    onSnapshot(
+      itemsCol,
+      (snapshot) => {
+        syncBadge.className = "sync-badge live";
+        syncText.textContent = "Firestore Live";
+
+        const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        if (items.length === 0) {
+          listEl.innerHTML = `<div class="empty-state">No kitchen items yet. Add one above to test live sync.</div>`;
+          return;
+        }
+
+        listEl.innerHTML = items
+          .map(
+            (item) => `
+              <div class="item-card">
+                <div>
+                  <div class="item-tag">${escapeHtml(item.category || "Item")}</div>
+                  <div class="item-title">${escapeHtml(item.title || "")}</div>
+                  ${item.notes ? `<div class="item-notes">${escapeHtml(item.notes)}</div>` : ""}
+                </div>
+                <button class="delete-btn" type="button" data-id="${escapeHtml(item.id)}">Delete</button>
+              </div>
+            `
+          )
+          .join("");
+      },
+      (error) => {
+        syncBadge.className = "sync-badge error";
+        syncText.textContent = "Sync Blocked";
+        listEl.innerHTML = `<div class="empty-state">Firestore error: ${escapeHtml(error.message)}</div>`;
+      }
+    );
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const title = titleInput.value.trim();
+      if (!title) return;
+
+      const id = `item_${Date.now()}`;
+      await setDoc(doc(db, "kitchen_items", id), {
+        title,
+        category: categoryInput.value,
+        notes: notesInput.value.trim(),
+        updatedAt: serverTimestamp()
+      });
+
+      titleInput.value = "";
+      notesInput.value = "";
     });
-  </script>
-  <script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
-  import {
-    getAuth,
-    GoogleAuthProvider,
-    signInWithPopup,
-    signOut,
-    onAuthStateChanged
-  } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
-  import {
-    initializeFirestore,
-    persistentLocalCache,
-    persistentMultipleTabManager,
-    collection,
-    doc,
-    setDoc,
-    deleteDoc,
-    onSnapshot,
-    serverTimestamp
-  } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
 
-  const firebaseConfig = {
-    apiKey: "AIzaSyCWeWB3QxV4C4Lghbb3VX2l4co9Z4j_19s",
-    authDomain: "mikes-culinary-kitchen.firebaseapp.com",
-    projectId: "mikes-culinary-kitchen",
-    storageBucket: "mikes-culinary-kitchen.firebasestorage.app",
-    messagingSenderId: "649718156140",
-    appId: "1:649718156140:web:fe28a815945d800a96c149",
-    measurementId: "G-DXY7LBL0TB"
-  };
+    listEl.addEventListener("click", async (e) => {
+      const btn = e.target.closest(".delete-btn");
+      if (!btn) return;
+      await deleteDoc(doc(db, "kitchen_items", btn.dataset.id));
+    });
 
-  const app = initializeApp(firebaseConfig);
-  const auth = getAuth(app);
-  const db = initializeFirestore(app, {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    })
-  });
-  const provider = new GoogleAuthProvider();
-
-  window.kitchen = {
-    auth,
-    db,
-    signIn: () => signInWithPopup(auth, provider),
-    signOut: () => signOut(auth),
-    onAuth: (fn) => onAuthStateChanged(auth, fn),
-    save: (col, id, data) =>
-      setDoc(doc(db, col, id), { ...data, updatedAt: serverTimestamp() }, { merge: true }),
-    remove: (col, id) => deleteDoc(doc(db, col, id)),
-    watch: (col, fn) =>
-      onSnapshot(collection(db, col), (snap) =>
-        fn(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
-      )
-  };
-</script>
-<script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
-  import {
-    getAuth,
-    GoogleAuthProvider,
-    signInWithPopup,
-    signOut,
-    onAuthStateChanged
-  } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
-  import {
-    initializeFirestore,
-    persistentLocalCache,
-    persistentMultipleTabManager,
-    collection,
-    doc,
-    setDoc,
-    deleteDoc,
-    onSnapshot,
-    serverTimestamp
-  } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
-
-  const firebaseConfig = {
-    apiKey: "AIzaSyCWeWB3QxV4C4Lghbb3VX2l4co9Z4j_19s",
-    authDomain: "mikes-culinary-kitchen.firebaseapp.com",
-    projectId: "mikes-culinary-kitchen",
-    storageBucket: "mikes-culinary-kitchen.firebasestorage.app",
-    messagingSenderId: "649718156140",
-    appId: "1:649718156140:web:fe28a815945d800a96c149",
-    measurementId: "G-DXY7LBL0TB"
-  };
-
-  const app = initializeApp(firebaseConfig);
-  const auth = getAuth(app);
-  const db = initializeFirestore(app, {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    })
-  });
-  const provider = new GoogleAuthProvider();
-
-  const statusEl = document.getElementById("kitchen-user-status");
-  const signInBtn = document.getElementById("kitchen-signin-btn");
-  const signOutBtn = document.getElementById("kitchen-signout-btn");
-
-  signInBtn.addEventListener("click", () => signInWithPopup(auth, provider));
-  signOutBtn.addEventListener("click", () => signOut(auth));
-
-  onAuthStateChanged(auth, (user) => {
-    if (user) {
-      statusEl.textContent = `Signed in: ${user.email}`;
-      signInBtn.style.display = "none";
-      signOutBtn.style.display = "inline-block";
-    } else {
-      statusEl.textContent = "Not signed in";
-      signInBtn.style.display = "inline-block";
-      signOutBtn.style.display = "none";
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
     }
-  });
-
-  window.kitchen = {
-    auth,
-    db,
-    save: (col, id, data) =>
-      setDoc(doc(db, col, id), { ...data, updatedAt: serverTimestamp() }, { merge: true }),
-    remove: (col, id) => deleteDoc(doc(db, col, id)),
-    watch: (col, fn) =>
-      onSnapshot(collection(db, col), (snap) =>
-        fn(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
-      )
-  };
-</script>
-
+  </script>
 </body>
 </html>
