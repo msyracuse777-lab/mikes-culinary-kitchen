@@ -1,12 +1,12 @@
-const CACHE_NAME = "mck-shell-v2.3";
-const CACHE_NAME = "mck-shell-v2.4";
+const CACHE_NAME = "mck-shell-v2.5";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
-  "./kitchen_studio_app.js?v=2.4",
+  "./kitchen_studio_app.js?v=2.5",
   "./manifest.json",
   "./icon.svg"
 ];
+
 
 
 self.addEventListener("install", (ev) => {
