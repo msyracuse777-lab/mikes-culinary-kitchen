@@ -1,7 +1,7 @@
 /* ============================================================================
-   MIKE'S CULINARY KITCHEN — v2.4 (CARBON & SOLAR AMBER STANDALONE ES MODULE)
-   Phase A + B: Live Firestore onSnapshot Sync • UTC endsAt Timers • PWA
-   7-Day Weekly Meal-Prep & Macro Target Board • 1-Click Full-Week Grocery Merge
+   MIKE'S CULINARY KITCHEN — v2.5 (CARBON & SOLAR AMBER STANDALONE ES MODULE)
+   Phase A + B + D: Live Firestore onSnapshot Sync • UTC endsAt Timers • PWA
+   7-Day Weekly Meal-Prep Board • T-48h / T-24h / Day-Of Shift-Aware Scheduler
    ============================================================================ */
 
 const DEFAULT_MODEL = "gemini-3-flash-preview";
@@ -23,6 +23,16 @@ const INVALID_MODEL_RE = /^(gemini-1\.|gemini-2\.0|gemini-4-hydrogen|gemini-3\.8
 
 const MEAL_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MEAL_SLOTS = ["Breakfast", "Lunch", "Dinner", "Snack / Prep"];
+const PREP_PHASES = [
+  { key: "t48", short: "T-48h", label: "T-48h (2 Days Out)" },
+  { key: "t24", short: "T-24h", label: "T-24h (1 Day Out)" },
+  { key: "day0", short: "Day-Of", label: "Day-Of Execution" }
+];
+
+const DEFAULT_BLOCKED_SHIFTS = [
+  { id: "sh_t48_default", phase: "T-48h", start: "10:00", end: "22:00", label: "Work Shift" },
+  { id: "sh_t24_default", phase: "T-24h", start: "10:00", end: "22:00", label: "Work Shift" }
+];
 
 const STARTER_RECIPES = [
   {
@@ -135,6 +145,89 @@ function sanitizeModelId(raw) {
   const clean = String(raw || "").trim();
   if (!clean || INVALID_MODEL_RE.test(clean)) return DEFAULT_MODEL;
   return clean;
+}
+
+function fmtTime12(hhmm) {
+  const m = String(hhmm || "").match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return String(hhmm || "");
+  let h = Number(m[1]);
+  const min = m[2];
+  const ampm = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  return `${h}:${min} ${ampm}`;
+}
+
+function normalizeBlockedShifts(list) {
+  if (!Array.isArray(list)) return DEFAULT_BLOCKED_SHIFTS.map(s => ({ ...s }));
+  return list
+    .filter(s => s && typeof s === "object")
+    .map(s => ({
+      id: String(s.id || uid("sh")),
+      phase: ["T-48h", "T-24h", "Day-Of"].includes(s.phase) ? s.phase : "T-24h",
+      start: /^\d{2}:\d{2}$/.test(String(s.start || "")) ? String(s.start) : "10:00",
+      end: /^\d{2}:\d{2}$/.test(String(s.end || "")) ? String(s.end) : "22:00",
+      label: String(s.label || "Work Shift").trim() || "Work Shift"
+    }));
+}
+
+function normalizeOvenSchedule(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const strategy = String(raw.strategy || "").trim();
+  const ovenAssignments = Array.isArray(raw.ovenAssignments)
+    ? raw.ovenAssignments.map(a => ({
+        station: String(a?.station || "Oven 1").trim(),
+        tempF: Math.max(0, Number(a?.tempF) || 0),
+        dishes: Array.isArray(a?.dishes) ? a.dishes.map(d => String(d).trim()).filter(Boolean) : []
+      }))
+    : [];
+
+  const normTask = (t, fallbackPrefix, idx) => ({
+    id: String(t?.id || `${fallbackPrefix}_${idx}_${uid("tsk")}`),
+    time: String(t?.time || "").trim(),
+    station: String(t?.station || "Prep").trim(),
+    dish: String(t?.dish || "Kitchen Task").trim(),
+    action: String(t?.action || "").trim(),
+    durationMins: Math.max(0, Number(t?.durationMins) || 0),
+    storageNote: String(t?.storageNote || "").trim(),
+    done: Boolean(t?.done)
+  });
+
+  let phases = [];
+  if (Array.isArray(raw.phases) && raw.phases.length) {
+    phases = raw.phases.map((p, pIdx) => {
+      const rawKey = String(p?.key || "").toLowerCase();
+      const key = ["t48", "t24", "day0"].includes(rawKey)
+        ? rawKey
+        : (/48/.test(String(p?.label || "")) ? "t48" : /24/.test(String(p?.label || "")) ? "t24" : "day0");
+      const meta = PREP_PHASES.find(x => x.key === key) || { key, short: key.toUpperCase(), label: String(p?.label || "Schedule") };
+      const tasks = Array.isArray(p?.tasks)
+        ? p.tasks.map((t, idx) => normTask(t, `${key}_${pIdx}`, idx)).filter(t => t.action || t.dish)
+        : [];
+      return {
+        key,
+        short: meta.short,
+        label: String(p?.label || meta.label).trim(),
+        windowNote: String(p?.windowNote || "").trim(),
+        tasks
+      };
+    }).filter(p => p.tasks.length > 0);
+  } else if (Array.isArray(raw.timeline) && raw.timeline.length) {
+    phases = [{
+      key: "day0",
+      short: "Day-Of",
+      label: "Day-Of Execution",
+      windowNote: "",
+      tasks: raw.timeline.map((t, idx) => normTask(t, "day0", idx)).filter(t => t.action || t.dish)
+    }];
+  }
+
+  return {
+    mode: raw.mode === "multiday" || phases.length > 1 ? "multiday" : "day0",
+    serveTime: String(raw.serveTime || ""),
+    strategy,
+    ovenAssignments,
+    phases
+  };
 }
 
 function createEmptyMealPlan() {
@@ -1278,7 +1371,7 @@ label.field-label {
   animation: pulseAlert 1s infinite;
 }
 
-/* Multi-Burner & Dual-Oven Command */
+/* Multi-Burner, Dual-Oven & Phase D Multi-Day Shift-Aware Scheduler */
 .station-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
@@ -1318,9 +1411,63 @@ label.field-label {
   border: 1px solid var(--border);
 }
 
+.shift-panel {
+  background: #0E1015;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--danger);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+.shift-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  background: var(--danger-dim);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #FECACA;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+.shift-pill button {
+  background: none;
+  border: none;
+  color: #FCA5A5;
+  cursor: pointer;
+  padding: 0 2px;
+  font-weight: 800;
+}
+.shift-pill button:hover { color: #FFF; }
+
+.phase-block {
+  margin-top: 14px;
+  padding: 14px;
+  background: #0E1015;
+  border: 1px solid var(--border);
+}
+.phase-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.phase-title {
+  font-family: var(--mono);
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--amber-hi);
+}
+
 .timeline-item {
   display: grid;
-  grid-template-columns: 98px minmax(0, 1fr) auto;
+  grid-template-columns: 24px 98px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
   padding: 10px 14px;
@@ -1331,7 +1478,34 @@ label.field-label {
   border-bottom: 1px solid var(--border);
   margin-bottom: 8px;
 }
-.tl-time { font-family: var(--mono); font-weight: 800; color: var(--amber-hi); font-size: 0.9rem; }
+.timeline-item.done {
+  opacity: 0.45;
+  border-left-color: var(--emerald);
+}
+.timeline-item.done .tl-action {
+  text-decoration: line-through;
+}
+.timeline-item input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--emerald);
+  cursor: pointer;
+}
+.tl-time { font-family: var(--mono); font-weight: 800; color: var(--amber-hi); font-size: 0.86rem; }
+.tl-storage {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--emerald);
+}
+@media (max-width: 720px) {
+  .timeline-item {
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: start;
+  }
+  .tl-time { grid-column: 2; }
+  .tl-arm-wrap { grid-column: 2; }
+}
 
 /* Macros & 7-Day Weekly Meal-Prep Board */
 .macro-box {
@@ -1652,13 +1826,20 @@ class MikesCulinaryKitchen extends HTMLElement {
       aiDraft: null,
       houseProfile: DEFAULT_HOUSE_PROFILE,
 
-      /* Burners & Ovens */
+      /* Burners, Ovens & Phase D Shift-Aware Multi-Day Scheduler */
       stations: DEFAULT_STATIONS.map(s => ({ ...s })),
       ovenCount: 2,
       serveTime: "16:00",
+      planMode: "multiday", /* "multiday" | "day0" */
+      blockedShifts: DEFAULT_BLOCKED_SHIFTS.map(s => ({ ...s })),
+      shiftDraftPhase: "T-48h",
+      shiftDraftStart: "10:00",
+      shiftDraftEnd: "22:00",
+      shiftDraftLabel: "Work Shift",
       planRecipeIds: [],
       planCustomNotes: "",
       ovenSchedule: null,
+      schedulePhaseFilter: "all", /* "all" | "t48" | "t24" | "day0" */
 
       /* Protein & Macros — Phase B Board + Scaler */
       macroSubTab: "board", /* "board" | "scaler" */
@@ -1692,13 +1873,14 @@ class MikesCulinaryKitchen extends HTMLElement {
     };
     this.storage = new KitchenStorage(this.config);
 
-    const [recipes, savedGrocery, savedStations, savedSchedule, savedProfile, savedMealPlan] = await Promise.all([
+    const [recipes, savedGrocery, savedStations, savedSchedule, savedProfile, savedMealPlan, savedShifts] = await Promise.all([
       this.storage.loadRecipes(),
       this.storage.loadMeta("grocery", []),
       this.storage.loadMeta("stations", null),
       this.storage.loadMeta("oven_schedule", null),
       this.storage.loadMeta("house_profile", DEFAULT_HOUSE_PROFILE),
-      this.storage.loadMeta("meal_plan", null)
+      this.storage.loadMeta("meal_plan", null),
+      this.storage.loadMeta("blocked_shifts", null)
     ]);
 
     this.state.recipes = recipes;
@@ -1706,9 +1888,12 @@ class MikesCulinaryKitchen extends HTMLElement {
     this.state.mpDraftRecipeId = recipes[0]?.id || "";
     this.state.groceryItems = Array.isArray(savedGrocery) ? savedGrocery : [];
     this.state.stations = normalizeStations(savedStations);
-    this.state.ovenSchedule = savedSchedule;
+    this.state.ovenSchedule = normalizeOvenSchedule(savedSchedule);
     this.state.houseProfile = typeof savedProfile === "string" ? savedProfile : DEFAULT_HOUSE_PROFILE;
     this.state.mealPlan = normalizeMealPlan(savedMealPlan);
+    if (Array.isArray(savedShifts)) {
+      this.state.blockedShifts = normalizeBlockedShifts(savedShifts);
+    }
 
     this.render();
     this.bindRootEvents();
@@ -1760,7 +1945,10 @@ class MikesCulinaryKitchen extends HTMLElement {
         this.patchTimerDisplays();
         if (this.state.tab === "timers") this.safeRender();
       } else if (docId === "oven_schedule") {
-        this.state.ovenSchedule = payload;
+        this.state.ovenSchedule = normalizeOvenSchedule(payload);
+        if (this.state.tab === "timers") this.safeRender();
+      } else if (docId === "blocked_shifts" && Array.isArray(payload)) {
+        this.state.blockedShifts = normalizeBlockedShifts(payload);
         if (this.state.tab === "timers") this.safeRender();
       } else if (docId === "house_profile" && typeof payload === "string") {
         this.state.houseProfile = payload;
@@ -2164,7 +2352,7 @@ class MikesCulinaryKitchen extends HTMLElement {
     this.state.wakeLockOn = false;
   }
 
-  /* --- AI WORKFLOWS (WITH HOUSE PROFILE INJECTION) --- */
+  /* --- AI WORKFLOWS (WITH HOUSE PROFILE & SHIFT-AWARE SCHEDULING) --- */
   async runAiGenerateOrImport() {
     const promptInput = this.state.aiPrompt.trim();
     if (!promptInput && !this.state.aiPhoto) {
@@ -2307,32 +2495,71 @@ Return ONLY valid JSON:
       this.toast("Select at least one recipe or add custom dishes.");
       return;
     }
-    const prompt = `You are an executive chef scheduling a home kitchen. Build a reverse-engineered master timeline ending cleanly at serving time ${this.state.serveTime}.
+
+    const isMulti = this.state.planMode === "multiday";
+    const shifts = isMulti
+      ? this.state.blockedShifts
+      : this.state.blockedShifts.filter(s => s.phase === "Day-Of");
+
+    const shiftLines = shifts.length
+      ? shifts.map(s => `- ${s.phase}: BLOCKED ${fmtTime12(s.start)} to ${fmtTime12(s.end)} (${s.label}) — ZERO active kitchen tasks allowed inside this window.`).join("\n")
+      : "- None specified.";
+
+    const modeInstructions = isMulti
+      ? `Build a 3-phase multi-day prep and execution run sheet across:
+1) "t48" (T-48h / 2 Days Out): brining, stock/sauce bases, hearty casserole assembly, washing/trimming hardy veg, and cold-holding.
+2) "t24" (T-24h / 1 Day Out): par-cooking sides, chopping aromatics, cold salads/desserts, staging roasting pans, and covered fridge storage.
+3) "day0" (Day-Of Execution): pulling cold dishes to temper, dual-oven roasting, rack sharing, covered-to-uncovered finishing, resting/carving windows, and landing every dish hot at ${fmtTime12(this.state.serveTime)}.
+CRITICAL: Strictly respect every Blocked Work Shift window below—schedule prep ONLY before shift start or after shift end (with explicit cold-hold/reheat instructions in storageNote).`
+      : `Build a single-phase Day-Of execution timeline ("day0") ending cleanly at ${fmtTime12(this.state.serveTime)}, strictly avoiding any Day-Of blocked windows below.`;
+
+    const prompt = `You are an executive chef scheduling a home kitchen. ${modeInstructions}
 Available Equipment: ${this.state.ovenCount} oven(s) (Oven 1${this.state.ovenCount >= 2 ? ", Oven 2" : ""}) and 4 stovetop burners (Front Left, Back Left, Front Right, Back Right).
-Resolve oven temperature conflicts (assign distinct temps across Oven 1 and Oven 2, use covered baking/rack sharing, and schedule resting windows so everything lands hot).${this.getHouseProfileBlock()}
+Resolve oven temperature conflicts (assign distinct temps across Oven 1 and Oven 2, use covered baking/rack sharing, and schedule carving/resting windows so everything lands hot).${this.getHouseProfileBlock()}
+
+Blocked Work Shift & Commute Windows (HARD BLACKOUTS):
+${shiftLines}
 
 Selected Recipes: ${JSON.stringify(chosen.map(r => ({
   title: r.title, prepMins: r.prepMins, cookMins: r.cookMins, ovenTempF: r.ovenTempF, notes: r.notes
 })))}
-Additional Custom Dishes / Constraints: ${this.state.planCustomNotes || "None"}
+Additional Custom Dishes / Roast Weights / Constraints: ${this.state.planCustomNotes || "None"}
 
-Return ONLY valid JSON:
+Return ONLY valid JSON matching this exact shape:
 {
-  "strategy": "2-sentence overview of how oven temperatures, rack sharing, and resting windows are solved",
+  "mode": "${isMulti ? "multiday" : "day0"}",
+  "serveTime": "${this.state.serveTime}",
+  "strategy": "2-sentence overview of oven temp splits, rack sharing, resting windows, and how prep works around blocked work shifts",
   "ovenAssignments": [
     { "station": "Oven 1", "tempF": 350, "dishes": ["string"] }
   ],
-  "timeline": [
-    { "time": "11:45 AM", "station": "Oven 1", "dish": "string", "action": "Concrete step", "durationMins": 45 }
+  "phases": [
+    {
+      "key": "${isMulti ? "t48 | t24 | day0" : "day0"}",
+      "label": "${isMulti ? "T-48h (2 Days Out)" : "Day-Of Execution"}",
+      "windowNote": "Short cue of open prep window (e.g., Pre-shift 7:30–9:30 AM)",
+      "tasks": [
+        {
+          "time": "8:00 AM",
+          "station": "Prep | Oven 1 | Oven 2 | Front Left | Front Right | Back Left | Back Right | Rest / Hold",
+          "dish": "string",
+          "action": "Concrete step",
+          "durationMins": 30,
+          "storageNote": "Optional cold-hold, cover/uncover, or temper cue (empty string if none)"
+        }
+      ]
+    }
   ]
 }`;
 
-    this.setBusy(true, "Resolving oven temps & resting windows…");
+    this.setBusy(true, isMulti ? "Building T-48h / T-24h / Day-Of shift-aware plan…" : "Resolving oven temps & resting windows…");
     try {
       const res = await this.callGeminiJSON(prompt);
-      this.state.ovenSchedule = res;
-      await this.storage.saveMeta("oven_schedule", res);
-      this.toast("Master oven timeline built");
+      const clean = normalizeOvenSchedule({ ...res, mode: this.state.planMode, serveTime: this.state.serveTime });
+      this.state.ovenSchedule = clean;
+      this.state.schedulePhaseFilter = "all";
+      await this.storage.saveMeta("oven_schedule", clean);
+      this.toast(isMulti ? "Multi-day shift-aware run sheet built" : "Master oven timeline built");
     } catch (e) {
       this.toast(e.message || "Timeline synthesis failed.");
     } finally {
@@ -2422,10 +2649,12 @@ Return ONLY valid JSON:
   exportVaultJson() {
     const payload = {
       app: this.config.appName,
-      version: "2.4",
+      version: "2.5",
       exportedAt: new Date().toISOString(),
       houseProfile: this.state.houseProfile,
       mealPlan: this.state.mealPlan,
+      blockedShifts: this.state.blockedShifts,
+      ovenSchedule: this.state.ovenSchedule,
       recipes: this.state.recipes,
       groceryItems: this.state.groceryItems
     };
@@ -2460,6 +2689,14 @@ Return ONLY valid JSON:
       if (parsed.mealPlan && typeof parsed.mealPlan === "object") {
         this.state.mealPlan = normalizeMealPlan(parsed.mealPlan);
         await this.storage.saveMeta("meal_plan", this.state.mealPlan);
+      }
+      if (Array.isArray(parsed.blockedShifts)) {
+        this.state.blockedShifts = normalizeBlockedShifts(parsed.blockedShifts);
+        await this.storage.saveMeta("blocked_shifts", this.state.blockedShifts);
+      }
+      if (parsed.ovenSchedule && typeof parsed.ovenSchedule === "object") {
+        this.state.ovenSchedule = normalizeOvenSchedule(parsed.ovenSchedule);
+        await this.storage.saveMeta("oven_schedule", this.state.ovenSchedule);
       }
       this.toast(`Imported ${added} recipe${added === 1 ? "" : "s"}`);
       this.closeModal();
@@ -2708,11 +2945,21 @@ Return ONLY valid JSON:
   renderTimersAndOvens() {
     const sched = this.state.ovenSchedule;
     const now = Date.now();
+    const isMulti = this.state.planMode === "multiday";
+    const visibleShifts = isMulti
+      ? this.state.blockedShifts
+      : this.state.blockedShifts.filter(s => s.phase === "Day-Of");
+
+    const allPhases = sched?.phases || [];
+    const filteredPhases = this.state.schedulePhaseFilter === "all"
+      ? allPhases
+      : allPhases.filter(p => p.key === this.state.schedulePhaseFilter);
+
     return `
       <div class="section-head">
         <div>
           <h2>Burners & Dual-Oven Command</h2>
-          <div class="muted">Live UTC-synced 4-burner & dual-oven clocks + AI Multi-Oven Conflict Resolver.</div>
+          <div class="muted">Live UTC-synced 4-burner & dual-oven clocks + T-48h / T-24h / Day-Of Shift-Aware Planner.</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-sm" data-add-station="1">+ Custom Timer</button>
@@ -2758,12 +3005,16 @@ Return ONLY valid JSON:
       <div class="card">
         <div class="section-head">
           <div>
-            <h3>AI Multi-Oven Conflict Resolver</h3>
-            <div class="muted">Reverse-engineers oven temp splits, rack sharing, and carving rests back from target serve time.</div>
+            <h3>AI Multi-Oven & Multi-Day Shift-Aware Planner</h3>
+            <div class="muted">Splits T-48h / T-24h prep around blocked work shifts and resolves dual-oven temp conflicts back from serve time.</div>
+          </div>
+          <div class="filter-row" style="margin-bottom:0;">
+            <button class="chip ${isMulti ? "active" : ""}" data-plan-mode="multiday">Multi-Day (T-48h / T-24h / Day-Of)</button>
+            <button class="chip ${!isMulti ? "active" : ""}" data-plan-mode="day0">Day-Of Only</button>
           </div>
         </div>
 
-        <div class="grid-3" style="margin-bottom:12px;">
+        <div class="grid-3" style="margin-bottom:14px;">
           <div>
             <label class="field-label">Target Serve Time</label>
             <input type="time" id="plan-serve-time" value="${esc(this.state.serveTime)}">
@@ -2777,8 +3028,55 @@ Return ONLY valid JSON:
           </div>
           <div style="display:flex;align-items:flex-end;">
             <button class="btn btn-primary" style="width:100%;" data-run-oven-ai="1" ${this.state.busy ? "disabled" : ""}>
-              ${this.state.busy ? "Calculating…" : "Build Master Timeline"}
+              ${this.state.busy ? "Calculating…" : isMulti ? "Build Multi-Day Run Sheet" : "Build Day-Of Timeline"}
             </button>
+          </div>
+        </div>
+
+        <div class="shift-panel">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+            <div>
+              <label class="field-label" style="margin-bottom:2px;color:#FCA5A5;">Blocked Work Shift & Commute Windows (Hard Blackouts)</label>
+              <div class="muted" style="font-size:0.78rem;">Gemini schedules zero kitchen prep inside these hours and routes make-ahead steps into open morning/late windows.</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-xs" data-shift-preset="hospitality">10a–10p (T-48h & T-24h)</button>
+              <button class="btn btn-ghost btn-xs" data-shift-preset="clear">Clear All</button>
+            </div>
+          </div>
+
+          <div class="filter-row" style="margin-bottom:10px;">
+            ${!visibleShifts.length
+              ? `<span class="muted" style="font-size:0.8rem;">No blocked windows active${!isMulti ? " for Day-Of" : ""}. Add a shift below if you're working around prep days.</span>`
+              : visibleShifts.map(s => `
+                <span class="shift-pill">
+                  <span>${esc(s.phase)} · ${fmtTime12(s.start)}–${fmtTime12(s.end)} (${esc(s.label)})</span>
+                  <button data-del-shift="${esc(s.id)}" title="Remove blackout">✕</button>
+                </span>
+              `).join("")}
+          </div>
+
+          <div class="grid-4" style="align-items:end;">
+            <div>
+              <label class="field-label">Day Window</label>
+              <select id="sh-phase" style="padding:7px 9px;font-size:0.84rem;">
+                ${(isMulti ? ["T-48h", "T-24h", "Day-Of"] : ["Day-Of"]).map(p => `<option value="${p}" ${this.state.shiftDraftPhase === p ? "selected" : ""}>${p}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Blocked From / To</label>
+              <div style="display:flex;gap:5px;">
+                <input type="time" id="sh-start" value="${esc(this.state.shiftDraftStart)}" style="padding:7px 6px;font-size:0.82rem;">
+                <input type="time" id="sh-end" value="${esc(this.state.shiftDraftEnd)}" style="padding:7px 6px;font-size:0.82rem;">
+              </div>
+            </div>
+            <div>
+              <label class="field-label">Label</label>
+              <input type="text" id="sh-label" value="${esc(this.state.shiftDraftLabel)}" placeholder="Work Shift / Commute" style="padding:7px 9px;font-size:0.84rem;">
+            </div>
+            <div>
+              <button class="btn btn-sm" style="width:100%;" data-add-shift="1">+ Add Blackout</button>
+            </div>
           </div>
         </div>
 
@@ -2791,26 +3089,64 @@ Return ONLY valid JSON:
         </div>
 
         <label class="field-label">Custom Dishes, Roast Weights & Constraints</label>
-        <textarea id="plan-custom-notes" style="min-height:70px;" placeholder="E.g., 14 lb turkey + 6 lb turkey breast, green bean casserole covered 30m + uncovered 10m, 45m carving rest…">${esc(this.state.planCustomNotes)}</textarea>
+        <textarea id="plan-custom-notes" style="min-height:74px;" placeholder="E.g., 14 lb turkey + 6 lb turkey breast, scratch green bean casserole (45m prep, covered 30m + uncovered 10m), broccoli cauliflower casserole T-48h morning, maple Brussels sprouts, 45m carving rest…">${esc(this.state.planCustomNotes)}</textarea>
 
-        ${sched ? `
-          <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
-            <p style="margin:0 0 12px;"><strong style="color:var(--amber-hi);">STRATEGY:</strong> ${esc(sched.strategy || "")}</p>
+        ${sched && allPhases.length ? `
+          <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px;">
+              <p style="margin:0;flex:1;min-width:240px;line-height:1.48;">
+                <strong style="color:var(--amber-hi);">EXECUTION STRATEGY:</strong> ${esc(sched.strategy || "")}
+              </p>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-sm" data-copy-schedule="1">Copy Run Sheet</button>
+                <button class="btn btn-danger btn-sm" data-clear-schedule="1">Clear</button>
+              </div>
+            </div>
+
             ${Array.isArray(sched.ovenAssignments) && sched.ovenAssignments.length ? `
               <div class="filter-row">
-                ${sched.ovenAssignments.map(a => `<span class="badge badge-oven">${esc(a.station)} @ ${a.tempF}°F → ${esc((a.dishes || []).join(", "))}</span>`).join("")}
+                ${sched.ovenAssignments.map(a => `<span class="badge badge-oven">${esc(a.station)}${a.tempF ? ` @ ${a.tempF}°F` : ""} → ${esc((a.dishes || []).join(", "))}</span>`).join("")}
               </div>
             ` : ""}
-            ${(sched.timeline || []).map((t, idx) => `
-              <div class="timeline-item">
-                <div class="tl-time">${esc(t.time)}</div>
-                <div>
-                  <strong>${esc(t.dish)}</strong> <span class="badge" style="margin-left:6px;">${esc(t.station)}</span>
-                  <div class="muted" style="margin-top:3px;">${esc(t.action)}</div>
-                </div>
-                ${t.durationMins > 0 ? `<button class="btn btn-emerald btn-sm" data-load-tl-timer="${idx}">Arm ${t.durationMins}m</button>` : ""}
+
+            ${allPhases.length > 1 ? `
+              <div class="filter-row" style="margin-bottom:8px;">
+                <button class="chip ${this.state.schedulePhaseFilter === "all" ? "active" : ""}" data-sched-phase="all">All Phases</button>
+                ${allPhases.map(p => {
+                  const doneCount = p.tasks.filter(t => t.done).length;
+                  return `<button class="chip ${this.state.schedulePhaseFilter === p.key ? "active" : ""}" data-sched-phase="${p.key}">${esc(p.short)} (${doneCount}/${p.tasks.length})</button>`;
+                }).join("")}
               </div>
-            `).join("")}
+            ` : ""}
+
+            ${filteredPhases.map(phase => {
+              const doneCount = phase.tasks.filter(t => t.done).length;
+              return `
+                <div class="phase-block">
+                  <div class="phase-block-head">
+                    <div>
+                      <span class="phase-title">${esc(phase.label)}</span>
+                      ${phase.windowNote ? `<span class="muted" style="margin-left:10px;font-size:0.8rem;">${esc(phase.windowNote)}</span>` : ""}
+                    </div>
+                    <span class="badge ${doneCount === phase.tasks.length ? "badge-protein" : ""}">${doneCount}/${phase.tasks.length} DONE</span>
+                  </div>
+                  ${phase.tasks.map(t => `
+                    <div class="timeline-item ${t.done ? "done" : ""}">
+                      <input type="checkbox" data-sched-check="${esc(t.id)}" ${t.done ? "checked" : ""} aria-label="Mark task complete">
+                      <div class="tl-time">${esc(t.time)}</div>
+                      <div>
+                        <strong>${esc(t.dish)}</strong> <span class="badge" style="margin-left:6px;">${esc(t.station)}</span>
+                        <div class="muted tl-action" style="margin-top:3px;">${esc(t.action)}</div>
+                        ${t.storageNote ? `<div class="tl-storage">↳ ${esc(t.storageNote)}</div>` : ""}
+                      </div>
+                      <div class="tl-arm-wrap">
+                        ${t.durationMins > 0 ? `<button class="btn btn-emerald btn-sm" data-load-tl-task="${esc(t.id)}">Arm ${t.durationMins}m</button>` : ""}
+                      </div>
+                    </div>
+                  `).join("")}
+                </div>
+              `;
+            }).join("")}
           </div>
         ` : ""}
       </div>
@@ -3366,7 +3702,7 @@ Return ONLY valid JSON:
               <div class="sb-mark">MK</div>
               <div class="sb-title-wrap">
                 <div class="sb-title">Mike's Kitchen</div>
-                <div class="sb-sub">Culinary OS v2.4</div>
+                <div class="sb-sub">Culinary OS v2.5</div>
               </div>
             </div>
             <button class="icon-btn desktop-collapse-btn" data-toggle-sidebar="1" title="${this.state.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}">
@@ -3397,7 +3733,7 @@ Return ONLY valid JSON:
             <div class="topbar-row">
               <div class="view-crumb">
                 <button class="icon-btn mobile-menu-btn" data-open-mobile-nav="1" title="Open menu">${ICONS.menu}</button>
-                <span class="crumb-tag">OS // 2.4</span>
+                <span class="crumb-tag">OS // 2.5</span>
                 <span class="crumb-title">${esc(currentLabel)}</span>
               </div>
               <div class="status-group">
@@ -3438,6 +3774,9 @@ Return ONLY valid JSON:
       else if (t.id === "riff-input") this.state.cookRiffPrompt = t.value;
       else if (t.id === "plan-serve-time") this.state.serveTime = t.value;
       else if (t.id === "plan-custom-notes") this.state.planCustomNotes = t.value;
+      else if (t.id === "sh-start") this.state.shiftDraftStart = t.value;
+      else if (t.id === "sh-end") this.state.shiftDraftEnd = t.value;
+      else if (t.id === "sh-label") this.state.shiftDraftLabel = t.value;
       else if (t.id === "macro-goal-protein") this.state.macroGoalProtein = Number(t.value) || 40;
       else if (t.id === "macro-goal-cal") this.state.macroGoalCalories = Number(t.value) || 550;
       else if (t.id === "mp-target-pro") {
@@ -3472,6 +3811,8 @@ Return ONLY valid JSON:
         this.state.mpDraftRecipeId = t.value;
       } else if (t.id === "mp-pick-slot") {
         this.state.mpDraftSlot = t.value;
+      } else if (t.id === "sh-phase") {
+        this.state.shiftDraftPhase = t.value;
       } else if (t.id === "mp-target-pro" || t.id === "mp-target-cal") {
         await this.storage.saveMeta("meal_plan", this.state.mealPlan);
         this.render();
@@ -3489,6 +3830,14 @@ Return ONLY valid JSON:
         await this.importVaultJson(t.files[0]);
       } else if (t.dataset.cookCheck) {
         this.state.cookChecked[t.dataset.cookCheck] = t.checked;
+        this.render();
+      } else if (t.dataset.schedCheck && this.state.ovenSchedule?.phases) {
+        const taskId = t.dataset.schedCheck;
+        for (const p of this.state.ovenSchedule.phases) {
+          const hit = p.tasks.find(x => x.id === taskId);
+          if (hit) { hit.done = t.checked; break; }
+        }
+        await this.storage.saveMeta("oven_schedule", this.state.ovenSchedule);
         this.render();
       } else if (t.dataset.grcCheck) {
         const it = this.state.groceryItems.find(x => x.id === t.dataset.grcCheck);
@@ -3700,7 +4049,7 @@ Return ONLY valid JSON:
       }
       if (btn.dataset.runRiff) { await this.runChefRiff(); return; }
 
-      /* Burners & Ovens (UTC Epoch Synced) */
+      /* Burners, Ovens & Phase D Shift-Aware Scheduler */
       if (btn.dataset.addStation) {
         const num = this.state.stations.length + 1;
         this.state.stations.push({ id: uid("st"), label: `Aux ${num}`, kind: "burner", tempF: 0, dish: "", totalSec: 0, remainingSec: 0, running: false, endsAt: 0, alert: false });
@@ -3771,6 +4120,42 @@ Return ONLY valid JSON:
         }
         return;
       }
+      if (btn.dataset.planMode) {
+        this.state.planMode = btn.dataset.planMode;
+        if (this.state.planMode === "day0") this.state.shiftDraftPhase = "Day-Of";
+        this.render();
+        return;
+      }
+      if (btn.dataset.shiftPreset) {
+        if (btn.dataset.shiftPreset === "hospitality") {
+          this.state.planMode = "multiday";
+          this.state.blockedShifts = DEFAULT_BLOCKED_SHIFTS.map(s => ({ ...s, id: uid("sh") }));
+          this.toast("Loaded 10:00 AM–10:00 PM shift blackouts");
+        } else {
+          this.state.blockedShifts = [];
+          this.toast("Cleared blocked windows");
+        }
+        await this.storage.saveMeta("blocked_shifts", this.state.blockedShifts);
+        this.render();
+        return;
+      }
+      if (btn.dataset.addShift) {
+        const phase = String(root.querySelector("#sh-phase")?.value || this.state.shiftDraftPhase || "T-24h");
+        const start = String(root.querySelector("#sh-start")?.value || this.state.shiftDraftStart || "10:00");
+        const end = String(root.querySelector("#sh-end")?.value || this.state.shiftDraftEnd || "22:00");
+        const label = String(root.querySelector("#sh-label")?.value || this.state.shiftDraftLabel || "Work Shift").trim() || "Work Shift";
+        this.state.blockedShifts.push({ id: uid("sh"), phase, start, end, label });
+        await this.storage.saveMeta("blocked_shifts", this.state.blockedShifts);
+        this.toast(`Blackout added on ${phase}`);
+        this.render();
+        return;
+      }
+      if (btn.dataset.delShift) {
+        this.state.blockedShifts = this.state.blockedShifts.filter(s => s.id !== btn.dataset.delShift);
+        await this.storage.saveMeta("blocked_shifts", this.state.blockedShifts);
+        this.render();
+        return;
+      }
       if (btn.dataset.togglePlanRcp) {
         const id = btn.dataset.togglePlanRcp;
         this.state.planRecipeIds = this.state.planRecipeIds.includes(id)
@@ -3780,9 +4165,49 @@ Return ONLY valid JSON:
         return;
       }
       if (btn.dataset.runOvenAi) { await this.runOvenConflictResolver(); return; }
-      if (btn.dataset.loadTlTimer !== undefined) {
-        const item = this.state.ovenSchedule?.timeline?.[Number(btn.dataset.loadTlTimer)];
-        if (item) this.assignTimerToStation(item.durationMins, item.dish, item.station);
+      if (btn.dataset.schedPhase) {
+        this.state.schedulePhaseFilter = btn.dataset.schedPhase;
+        this.render();
+        return;
+      }
+      if (btn.dataset.loadTlTask && this.state.ovenSchedule?.phases) {
+        const taskId = btn.dataset.loadTlTask;
+        for (const p of this.state.ovenSchedule.phases) {
+          const hit = p.tasks.find(x => x.id === taskId);
+          if (hit) {
+            this.assignTimerToStation(hit.durationMins, hit.dish, hit.station);
+            break;
+          }
+        }
+        return;
+      }
+      if (btn.dataset.copySchedule && this.state.ovenSchedule?.phases) {
+        const lines = [];
+        if (this.state.ovenSchedule.strategy) lines.push(`STRATEGY: ${this.state.ovenSchedule.strategy}`, "");
+        for (const p of this.state.ovenSchedule.phases) {
+          lines.push(`=== ${p.label}${p.windowNote ? ` (${p.windowNote})` : ""} ===`);
+          for (const t of p.tasks) {
+            lines.push(`${t.done ? "[x]" : "[ ]"} ${t.time} [${t.station}] ${t.dish}: ${t.action}${t.storageNote ? ` (${t.storageNote})` : ""}`);
+          }
+          lines.push("");
+        }
+        navigator.clipboard?.writeText(lines.join("\n"));
+        this.toast("Run sheet copied to clipboard");
+        return;
+      }
+      if (btn.dataset.clearSchedule) {
+        this.openConfirm({
+          title: "Clear Prep Run Sheet",
+          message: "Remove the current generated multi-day / oven timeline from synced storage?",
+          confirmLabel: "Clear Timeline",
+          danger: true,
+          onConfirm: async () => {
+            this.state.ovenSchedule = null;
+            await this.storage.saveMeta("oven_schedule", null);
+            this.toast("Timeline cleared");
+            this.render();
+          }
+        });
         return;
       }
 
