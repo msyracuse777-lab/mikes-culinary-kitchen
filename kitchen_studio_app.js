@@ -1,7 +1,7 @@
 /* ============================================================================
-   MIKE'S CULINARY KITCHEN — v2.3 (CARBON & SOLAR AMBER STANDALONE ES MODULE)
-   Phase A Core Engine: Live Firestore onSnapshot Sync • UTC endsAt Timers
-   House Kitchen Profile Injection • PWA Offline Support • Shadow DOM
+   MIKE'S CULINARY KITCHEN — v2.4 (CARBON & SOLAR AMBER STANDALONE ES MODULE)
+   Phase A + B: Live Firestore onSnapshot Sync • UTC endsAt Timers • PWA
+   7-Day Weekly Meal-Prep & Macro Target Board • 1-Click Full-Week Grocery Merge
    ============================================================================ */
 
 const DEFAULT_MODEL = "gemini-3-flash-preview";
@@ -20,6 +20,9 @@ const STATIC_MODEL_OPTIONS = [
 ];
 
 const INVALID_MODEL_RE = /^(gemini-1\.|gemini-2\.0|gemini-4-hydrogen|gemini-3\.8-flash)/i;
+
+const MEAL_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MEAL_SLOTS = ["Breakfast", "Lunch", "Dinner", "Snack / Prep"];
 
 const STARTER_RECIPES = [
   {
@@ -132,6 +135,37 @@ function sanitizeModelId(raw) {
   const clean = String(raw || "").trim();
   if (!clean || INVALID_MODEL_RE.test(clean)) return DEFAULT_MODEL;
   return clean;
+}
+
+function createEmptyMealPlan() {
+  const days = {};
+  for (const d of MEAL_DAYS) days[d] = [];
+  return {
+    targets: { protein: 200, calories: 2400 },
+    days
+  };
+}
+
+function normalizeMealPlan(raw) {
+  const base = createEmptyMealPlan();
+  if (!raw || typeof raw !== "object") return base;
+  const tp = Number(raw?.targets?.protein);
+  const tc = Number(raw?.targets?.calories);
+  base.targets.protein = Number.isFinite(tp) && tp > 0 ? Math.round(tp) : 200;
+  base.targets.calories = Number.isFinite(tc) && tc > 0 ? Math.round(tc) : 2400;
+
+  for (const d of MEAL_DAYS) {
+    const arr = Array.isArray(raw?.days?.[d]) ? raw.days[d] : [];
+    base.days[d] = arr
+      .filter(it => it && typeof it === "object" && it.recipeId)
+      .map(it => ({
+        id: String(it.id || uid("mp")),
+        recipeId: String(it.recipeId),
+        slot: MEAL_SLOTS.includes(it.slot) ? it.slot : "Dinner",
+        servings: Math.max(0.5, Math.min(12, Math.round((Number(it.servings) || 1) * 2) / 2))
+      }));
+  }
+  return base;
 }
 
 function getStationRemainingSec(st, now = Date.now()) {
@@ -1028,6 +1062,7 @@ h3 {
 }
 
 .btn-sm { padding: 6px 10px; font-size: 0.74rem; }
+.btn-xs { padding: 3px 7px; font-size: 0.7rem; }
 .btn-lg { padding: 14px 22px; font-size: 0.92rem; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
@@ -1119,6 +1154,11 @@ label.field-label {
   background: var(--amber-dim);
   border-color: rgba(255, 107, 0, 0.5);
   color: var(--amber-hi);
+}
+.badge-danger {
+  background: var(--danger-dim);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #FCA5A5;
 }
 
 /* Vault Grid */
@@ -1293,7 +1333,7 @@ label.field-label {
 }
 .tl-time { font-family: var(--mono); font-weight: 800; color: var(--amber-hi); font-size: 0.9rem; }
 
-/* Macros */
+/* Macros & 7-Day Weekly Meal-Prep Board */
 .macro-box {
   background: #0E1015;
   border: 1px solid var(--border);
@@ -1302,6 +1342,123 @@ label.field-label {
 }
 .macro-val { font-family: var(--mono); font-size: 1.4rem; font-weight: 800; color: var(--ink); }
 .macro-lbl { font-family: var(--mono); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-top: 2px; }
+
+.mp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 14px;
+}
+
+.mp-day-card {
+  position: relative;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--border-hi);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mp-day-card.hit-target {
+  border-top-color: var(--emerald);
+}
+.mp-day-card.over-cal {
+  border-top-color: var(--danger);
+}
+
+.mp-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+.mp-day-title {
+  font-family: var(--mono);
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--amber-hi);
+}
+
+.mp-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  background: #0E1015;
+  border: 1px solid var(--border);
+  padding: 9px 10px;
+}
+.mp-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.mp-bar-meta {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+}
+.mp-bar-track {
+  width: 100%;
+  height: 5px;
+  background: #1E222E;
+  overflow: hidden;
+}
+.mp-bar-fill {
+  height: 100%;
+  background: var(--amber);
+  transition: width 0.2s ease;
+}
+.mp-bar-fill.ok { background: var(--emerald); }
+.mp-bar-fill.over { background: var(--danger); }
+
+.mp-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  background: #101218;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--amber);
+}
+.mp-entry-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mp-entry-title {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.mp-entry-title:hover { color: var(--amber-hi); }
+
+.mp-entry-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mp-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+}
 
 /* Grocery Aisle Cards */
 .aisle-card {
@@ -1463,6 +1620,7 @@ class MikesCulinaryKitchen extends HTMLElement {
     this.wakeLock = null;
     this.toastTimer = null;
     this.stationSaveTimer = null;
+    this.mealPlanSaveTimer = null;
     this.pendingConfirmFn = null;
     this.unsubs = [];
     this.pendingRemoteRender = false;
@@ -1502,7 +1660,13 @@ class MikesCulinaryKitchen extends HTMLElement {
       planCustomNotes: "",
       ovenSchedule: null,
 
-      /* Macro Scaler */
+      /* Protein & Macros — Phase B Board + Scaler */
+      macroSubTab: "board", /* "board" | "scaler" */
+      mealPlan: createEmptyMealPlan(),
+      mpDraftRecipeId: "",
+      mpDraftSlot: "Lunch",
+      mpDraftServings: 1,
+      mpSelectedDays: ["Mon", "Tue", "Wed", "Thu", "Fri"],
       scaleMultiplier: 1,
       macroGoalProtein: 45,
       macroGoalCalories: 550,
@@ -1528,20 +1692,23 @@ class MikesCulinaryKitchen extends HTMLElement {
     };
     this.storage = new KitchenStorage(this.config);
 
-    const [recipes, savedGrocery, savedStations, savedSchedule, savedProfile] = await Promise.all([
+    const [recipes, savedGrocery, savedStations, savedSchedule, savedProfile, savedMealPlan] = await Promise.all([
       this.storage.loadRecipes(),
       this.storage.loadMeta("grocery", []),
       this.storage.loadMeta("stations", null),
       this.storage.loadMeta("oven_schedule", null),
-      this.storage.loadMeta("house_profile", DEFAULT_HOUSE_PROFILE)
+      this.storage.loadMeta("house_profile", DEFAULT_HOUSE_PROFILE),
+      this.storage.loadMeta("meal_plan", null)
     ]);
 
     this.state.recipes = recipes;
     this.state.selectedRecipeId = recipes[0]?.id || "";
+    this.state.mpDraftRecipeId = recipes[0]?.id || "";
     this.state.groceryItems = Array.isArray(savedGrocery) ? savedGrocery : [];
     this.state.stations = normalizeStations(savedStations);
     this.state.ovenSchedule = savedSchedule;
     this.state.houseProfile = typeof savedProfile === "string" ? savedProfile : DEFAULT_HOUSE_PROFILE;
+    this.state.mealPlan = normalizeMealPlan(savedMealPlan);
 
     this.render();
     this.bindRootEvents();
@@ -1578,6 +1745,9 @@ class MikesCulinaryKitchen extends HTMLElement {
       if (!this.state.recipes.some(r => r.id === this.state.selectedRecipeId)) {
         this.state.selectedRecipeId = remoteRecipes[0]?.id || "";
       }
+      if (!this.state.recipes.some(r => r.id === this.state.mpDraftRecipeId)) {
+        this.state.mpDraftRecipeId = remoteRecipes[0]?.id || "";
+      }
       this.safeRender();
     }, setLive);
 
@@ -1594,6 +1764,9 @@ class MikesCulinaryKitchen extends HTMLElement {
         if (this.state.tab === "timers") this.safeRender();
       } else if (docId === "house_profile" && typeof payload === "string") {
         this.state.houseProfile = payload;
+      } else if (docId === "meal_plan") {
+        this.state.mealPlan = normalizeMealPlan(payload);
+        if (this.state.tab === "macros") this.safeRender();
       }
     }, setLive);
 
@@ -1632,9 +1805,17 @@ class MikesCulinaryKitchen extends HTMLElement {
     }, 420);
   }
 
+  scheduleMealPlanSave() {
+    clearTimeout(this.mealPlanSaveTimer);
+    this.mealPlanSaveTimer = setTimeout(() => {
+      this.storage.saveMeta("meal_plan", this.state.mealPlan);
+    }, 420);
+  }
+
   disconnectedCallback() {
     if (this.tickHandle) clearInterval(this.tickHandle);
     if (this.stationSaveTimer) clearTimeout(this.stationSaveTimer);
+    if (this.mealPlanSaveTimer) clearTimeout(this.mealPlanSaveTimer);
     if (this._onKeyDown) document.removeEventListener("keydown", this._onKeyDown);
     if (this._onVisibility) document.removeEventListener("visibilitychange", this._onVisibility);
     this.unsubs.forEach(fn => { try { fn(); } catch (_) {} });
@@ -2159,40 +2340,81 @@ Return ONLY valid JSON:
     }
   }
 
-  /* --- GROCERY MERGER --- */
+  /* --- GROCERY MERGERS (SINGLE & FULL-WEEK MEAL PREP) --- */
+  mergeScaledBatchesToGrocery(batches) {
+    const merged = new Map();
+    for (const { recipe, scale } of batches) {
+      for (const ing of recipe.ingredients) {
+        const key = `${ing.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}|${ing.unit.toLowerCase()}`;
+        const addQty = (ing.qty || 0) * scale;
+        const addGrams = (ing.grams || 0) * scale;
+        const prev = merged.get(key);
+        if (prev) {
+          prev.qty = Number((prev.qty + addQty).toFixed(2));
+          prev.grams = Math.round(prev.grams + addGrams);
+          if (!prev.sources.includes(recipe.title)) prev.sources.push(recipe.title);
+        } else {
+          merged.set(key, {
+            id: uid("grc"),
+            name: ing.name,
+            qty: Number(addQty.toFixed(2)),
+            unit: ing.unit || "",
+            grams: Math.round(addGrams),
+            aisle: normalizeAisle(ing.aisle || ing.name),
+            checked: false,
+            sources: [recipe.title]
+          });
+        }
+      }
+    }
+    const existingCustom = this.state.groceryItems.filter(i => i.isCustom && !i.checked);
+    return [...merged.values(), ...existingCustom];
+  }
+
   async buildGroceryFromSelected() {
     const chosen = this.state.recipes.filter(r => this.state.groceryRecipeIds.includes(r.id));
     if (!chosen.length) {
       this.toast("Select at least one recipe to merge.");
       return;
     }
-    const merged = new Map();
-    for (const rcp of chosen) {
-      for (const ing of rcp.ingredients) {
-        const key = `${ing.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}|${ing.unit.toLowerCase()}`;
-        const prev = merged.get(key);
-        if (prev) {
-          prev.qty = Number((prev.qty + (ing.qty || 0)).toFixed(2));
-          prev.grams = Math.round(prev.grams + (ing.grams || 0));
-          if (!prev.sources.includes(rcp.title)) prev.sources.push(rcp.title);
-        } else {
-          merged.set(key, {
-            id: uid("grc"),
-            name: ing.name,
-            qty: ing.qty || 0,
-            unit: ing.unit || "",
-            grams: ing.grams || 0,
-            aisle: normalizeAisle(ing.aisle || ing.name),
-            checked: false,
-            sources: [rcp.title]
-          });
-        }
-      }
-    }
-    const existingCustom = this.state.groceryItems.filter(i => i.isCustom && !i.checked);
-    this.state.groceryItems = [...merged.values(), ...existingCustom];
+    this.state.groceryItems = this.mergeScaledBatchesToGrocery(chosen.map(recipe => ({ recipe, scale: 1 })));
     await this.storage.saveMeta("grocery", this.state.groceryItems);
     this.toast(`Merged ${this.state.groceryItems.length} aisle items`);
+    this.render();
+  }
+
+  async buildGroceryFromMealPlan() {
+    const byId = new Map(this.state.recipes.map(r => [r.id, r]));
+    const servingsByRecipe = new Map();
+    let totalServings = 0;
+
+    for (const day of MEAL_DAYS) {
+      const entries = this.state.mealPlan.days[day] || [];
+      for (const entry of entries) {
+        if (!byId.has(entry.recipeId)) continue;
+        const srv = Math.max(0.5, Number(entry.servings) || 1);
+        servingsByRecipe.set(entry.recipeId, (servingsByRecipe.get(entry.recipeId) || 0) + srv);
+        totalServings += srv;
+      }
+    }
+
+    if (!servingsByRecipe.size) {
+      this.toast("Slot at least one recipe onto the 7-day board first.");
+      return;
+    }
+
+    const batches = [];
+    for (const [rcpId, scheduledServings] of servingsByRecipe.entries()) {
+      const recipe = byId.get(rcpId);
+      const scale = scheduledServings / Math.max(1, Number(recipe.servings) || 1);
+      batches.push({ recipe, scale });
+    }
+
+    this.state.groceryRecipeIds = [...servingsByRecipe.keys()];
+    this.state.groceryItems = this.mergeScaledBatchesToGrocery(batches);
+    await this.storage.saveMeta("grocery", this.state.groceryItems);
+    this.state.tab = "grocery";
+    this.toast(`Merged ${Number(totalServings.toFixed(1))} weekly servings → ${this.state.groceryItems.length} aisle items`);
     this.render();
   }
 
@@ -2200,9 +2422,10 @@ Return ONLY valid JSON:
   exportVaultJson() {
     const payload = {
       app: this.config.appName,
-      version: "2.3",
+      version: "2.4",
       exportedAt: new Date().toISOString(),
       houseProfile: this.state.houseProfile,
+      mealPlan: this.state.mealPlan,
       recipes: this.state.recipes,
       groceryItems: this.state.groceryItems
     };
@@ -2233,6 +2456,10 @@ Return ONLY valid JSON:
       if (typeof parsed.houseProfile === "string" && parsed.houseProfile.trim()) {
         this.state.houseProfile = parsed.houseProfile.trim();
         await this.storage.saveMeta("house_profile", this.state.houseProfile);
+      }
+      if (parsed.mealPlan && typeof parsed.mealPlan === "object") {
+        this.state.mealPlan = normalizeMealPlan(parsed.mealPlan);
+        await this.storage.saveMeta("meal_plan", this.state.mealPlan);
       }
       this.toast(`Imported ${added} recipe${added === 1 ? "" : "s"}`);
       this.closeModal();
@@ -2590,20 +2817,203 @@ Return ONLY valid JSON:
     `;
   }
 
+  renderMealPrepBoard() {
+    const byId = new Map(this.state.recipes.map(r => [r.id, r]));
+    const plan = this.state.mealPlan;
+    const tPro = Math.max(1, Number(plan.targets.protein) || 200);
+    const tCal = Math.max(1, Number(plan.targets.calories) || 2400);
+    const draftRcpId = byId.has(this.state.mpDraftRecipeId)
+      ? this.state.mpDraftRecipeId
+      : (this.state.recipes[0]?.id || "");
+
+    const daySummaries = MEAL_DAYS.map(day => {
+      const entries = (plan.days[day] || []).filter(e => byId.has(e.recipeId));
+      const totals = { calories: 0, protein: 0, carbs: 0, fat: 0, servings: 0 };
+      for (const e of entries) {
+        const r = byId.get(e.recipeId);
+        const s = Number(e.servings) || 1;
+        totals.calories += Math.round((r.macros.calories || 0) * s);
+        totals.protein += Math.round((r.macros.protein || 0) * s);
+        totals.carbs += Math.round((r.macros.carbs || 0) * s);
+        totals.fat += Math.round((r.macros.fat || 0) * s);
+        totals.servings += s;
+      }
+      return { day, entries, totals };
+    });
+
+    const plannedDays = daySummaries.filter(d => d.entries.length > 0);
+    const avgPro = plannedDays.length ? Math.round(plannedDays.reduce((a, d) => a + d.totals.protein, 0) / plannedDays.length) : 0;
+    const avgCal = plannedDays.length ? Math.round(plannedDays.reduce((a, d) => a + d.totals.calories, 0) / plannedDays.length) : 0;
+    const totalWeekServings = Number(daySummaries.reduce((a, d) => a + d.totals.servings, 0).toFixed(1));
+
+    return `
+      <div class="card" style="margin-bottom:16px;">
+        <div class="section-head" style="margin-bottom:14px;">
+          <div>
+            <h3>Weekly Targets & Fueling Telemetry</h3>
+            <div class="muted">Live-synced 7-day macro planner with exact batch scaling into Grocery List.</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary" data-mp-push-grocery="1" ${totalWeekServings <= 0 ? "disabled" : ""}>Push Week to Grocery List (${totalWeekServings} srv)</button>
+            <button class="btn btn-danger btn-sm" data-mp-clear-week="1" ${totalWeekServings <= 0 ? "disabled" : ""}>Clear Week</button>
+          </div>
+        </div>
+
+        <div class="grid-4" style="margin-bottom:14px;">
+          <div class="macro-box">
+            <label class="field-label" style="margin-bottom:4px;">Daily Protein Goal (g)</label>
+            <input type="number" id="mp-target-pro" value="${tPro}" style="text-align:center;font-family:var(--mono);font-weight:800;padding:6px;">
+          </div>
+          <div class="macro-box">
+            <label class="field-label" style="margin-bottom:4px;">Daily Calorie Cap</label>
+            <input type="number" id="mp-target-cal" value="${tCal}" style="text-align:center;font-family:var(--mono);font-weight:800;padding:6px;">
+          </div>
+          <div class="macro-box">
+            <div class="macro-val" style="color:var(--emerald);">${avgPro}g</div>
+            <div class="macro-lbl">Avg Protein (${plannedDays.length}/7d)</div>
+          </div>
+          <div class="macro-box">
+            <div class="macro-val">${avgCal}</div>
+            <div class="macro-lbl">Avg kcal / Planned Day</div>
+          </div>
+        </div>
+
+        <div style="border-top:1px solid var(--border);padding-top:14px;">
+          <label class="field-label">Batch-Slot Vault Recipe Across Days</label>
+          <div class="grid-3" style="margin-bottom:10px;">
+            <div>
+              <select id="mp-pick-rcp">
+                ${this.state.recipes.map(r => `<option value="${esc(r.id)}" ${r.id === draftRcpId ? "selected" : ""}>${esc(r.title)} (${r.macros.protein}g P · ${r.macros.calories} kcal)</option>`).join("")}
+              </select>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <select id="mp-pick-slot" style="flex:1;">
+                ${MEAL_SLOTS.map(s => `<option value="${esc(s)}" ${this.state.mpDraftSlot === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
+              </select>
+              <input type="number" id="mp-pick-srv" step="0.5" min="0.5" max="10" value="${this.state.mpDraftServings}" style="width:78px;font-family:var(--mono);text-align:center;" title="Servings per day">
+            </div>
+            <div>
+              <button class="btn btn-emerald" style="width:100%;" data-mp-add="1">+ Slot to ${this.state.mpSelectedDays.length} Day${this.state.mpSelectedDays.length === 1 ? "" : "s"}</button>
+            </div>
+          </div>
+
+          <div class="filter-row" style="margin-bottom:0;">
+            ${MEAL_DAYS.map(d => {
+              const on = this.state.mpSelectedDays.includes(d);
+              return `<button class="chip ${on ? "active" : ""}" data-mp-day-pick="${d}">${d}</button>`;
+            }).join("")}
+            <button class="btn btn-ghost btn-xs" data-mp-preset="weekdays">Mon–Fri</button>
+            <button class="btn btn-ghost btn-xs" data-mp-preset="all">All 7</button>
+            <button class="btn btn-ghost btn-xs" data-mp-preset="clear">None</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="mp-grid">
+        ${daySummaries.map(({ day, entries, totals }, idx) => {
+          const proPct = Math.min(100, Math.round((totals.protein / tPro) * 100));
+          const calPct = Math.min(100, Math.round((totals.calories / tCal) * 100));
+          const hitPro = totals.protein >= tPro * 0.9;
+          const overCal = totals.calories > tCal * 1.05;
+          const cardClass = overCal ? "over-cal" : (hitPro ? "hit-target" : "");
+          const nextDay = MEAL_DAYS[idx + 1] || "";
+
+          return `
+            <section class="mp-day-card ${cardClass}">
+              <div class="mp-day-head">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span class="mp-day-title">${day}</span>
+                  <span class="badge">${entries.length} ${entries.length === 1 ? "meal" : "meals"}</span>
+                </div>
+                <div style="display:flex;gap:4px;">
+                  ${entries.length && nextDay ? `<button class="btn btn-ghost btn-xs" data-mp-copy-next="${day}" title="Copy ${day} to ${nextDay}">→ ${nextDay}</button>` : ""}
+                  ${entries.length ? `<button class="btn btn-ghost btn-xs" data-mp-clear-day="${day}" title="Clear ${day}">✕</button>` : ""}
+                </div>
+              </div>
+
+              <div class="mp-bars">
+                <div class="mp-bar-row">
+                  <div class="mp-bar-meta">
+                    <span style="color:${hitPro ? "var(--emerald)" : "var(--amber-hi)"};">PROTEIN ${totals.protein}g / ${tPro}g</span>
+                    <span class="muted">${Math.round((totals.protein / tPro) * 100)}%</span>
+                  </div>
+                  <div class="mp-bar-track"><div class="mp-bar-fill ${hitPro ? "ok" : ""}" style="width:${proPct}%;"></div></div>
+                </div>
+                <div class="mp-bar-row">
+                  <div class="mp-bar-meta">
+                    <span style="color:${overCal ? "#FCA5A5" : "var(--ink)"};">CALORIES ${totals.calories} / ${tCal}</span>
+                    <span class="muted">${totals.carbs}g C · ${totals.fat}g F</span>
+                  </div>
+                  <div class="mp-bar-track"><div class="mp-bar-fill ${overCal ? "over" : ""}" style="width:${calPct}%;"></div></div>
+                </div>
+              </div>
+
+              ${!entries.length ? `<div class="muted" style="font-size:0.82rem;padding:6px 2px;">No meals slotted. Pick ${day} above to batch-assign.</div>` : `
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  ${entries.map(e => {
+                    const r = byId.get(e.recipeId);
+                    const s = Number(e.servings) || 1;
+                    const ep = Math.round((r.macros.protein || 0) * s);
+                    const ec = Math.round((r.macros.calories || 0) * s);
+                    return `
+                      <div class="mp-entry">
+                        <div class="mp-entry-top">
+                          <div>
+                            <span class="badge" style="margin-bottom:4px;display:inline-block;">${esc(e.slot)}</span>
+                            <div><button class="mp-entry-title" data-open-cook="${esc(r.id)}" title="Open in Cook Mode">${esc(r.title)}</button></div>
+                          </div>
+                          <button class="btn btn-ghost btn-xs" data-mp-del="${esc(e.id)}" data-day="${day}" title="Remove">✕</button>
+                        </div>
+                        <div class="mp-entry-foot">
+                          <span class="badge badge-protein">${ep}g P · ${ec} kcal</span>
+                          <div class="mp-stepper">
+                            <button class="btn btn-xs" data-mp-adj="${esc(e.id)}" data-day="${day}" data-delta="-0.5">−</button>
+                            <span style="min-width:44px;text-align:center;color:var(--amber-hi);font-weight:800;">${s} srv</span>
+                            <button class="btn btn-xs" data-mp-adj="${esc(e.id)}" data-day="${day}" data-delta="0.5">+</button>
+                          </div>
+                        </div>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+              `}
+            </section>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
   renderMacrosScaler() {
     const rcp = this.getSelectedRecipe();
-    if (!rcp) return `<div class="card"><p class="muted">Save a recipe first to scale portions and macros.</p></div>`;
+    const isBoard = this.state.macroSubTab !== "scaler";
+
+    const headerHtml = `
+      <div class="section-head">
+        <div>
+          <h2>Protein & Macro Command</h2>
+          <div class="muted">7-day meal-prep macro targeting, precision batch scaling, and AI protein optimization.</div>
+        </div>
+        <div class="filter-row" style="margin-bottom:0;">
+          <button class="chip ${isBoard ? "active" : ""}" data-macro-view="board">7-Day Prep Board</button>
+          <button class="chip ${!isBoard ? "active" : ""}" data-macro-view="scaler">Batch Scaler & AI</button>
+        </div>
+      </div>
+    `;
+
+    if (!this.state.recipes.length) {
+      return `${headerHtml}<div class="card"><p class="muted">Save a recipe first to build your weekly prep board or scale macros.</p></div>`;
+    }
+
+    if (isBoard) {
+      return `${headerHtml}${this.renderMealPrepBoard()}`;
+    }
+
     const mult = Math.max(0.25, Number(this.state.scaleMultiplier) || 1);
     const scaledServings = Number((rcp.servings * mult).toFixed(1));
 
     return `
-      <div class="section-head">
-        <div>
-          <h2>Protein & Macro Scaler</h2>
-          <div class="muted">Precision US + gram batch scaling paired with AI high-protein macro optimization.</div>
-        </div>
-      </div>
-
+      ${headerHtml}
       <div class="grid-2">
         <div class="card">
           <label class="field-label">Select Recipe</label>
@@ -2671,7 +3081,7 @@ Return ONLY valid JSON:
       <div class="section-head">
         <div>
           <h2>Aisle-Grouped Grocery Builder</h2>
-          <div class="muted">Merge duplicate ingredients across recipes and check them off aisle-by-aisle.</div>
+          <div class="muted">Merge duplicate ingredients across recipes or push your full 7-day meal-prep board.</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-sm" data-copy-grocery="1">Copy Unchecked</button>
@@ -2694,7 +3104,7 @@ Return ONLY valid JSON:
         </div>
       </div>
 
-      ${!this.state.groceryItems.length ? `<div class="card"><p class="muted">No active grocery items. Pick recipes above and click <strong>Build / Merge Aisle List</strong>.</p></div>` : `
+      ${!this.state.groceryItems.length ? `<div class="card"><p class="muted">No active grocery items. Pick recipes above or tap <strong>Push Week to Grocery List</strong> on your 7-Day Prep Board.</p></div>` : `
         ${[...grouped.entries()].filter(([, list]) => list.length > 0).map(([aisle, list]) => `
           <div class="aisle-card">
             <h3 class="aisle-title">${esc(aisle)} · ${list.length}</h3>
@@ -2956,7 +3366,7 @@ Return ONLY valid JSON:
               <div class="sb-mark">MK</div>
               <div class="sb-title-wrap">
                 <div class="sb-title">Mike's Kitchen</div>
-                <div class="sb-sub">Culinary OS v2.3</div>
+                <div class="sb-sub">Culinary OS v2.4</div>
               </div>
             </div>
             <button class="icon-btn desktop-collapse-btn" data-toggle-sidebar="1" title="${this.state.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}">
@@ -2987,7 +3397,7 @@ Return ONLY valid JSON:
             <div class="topbar-row">
               <div class="view-crumb">
                 <button class="icon-btn mobile-menu-btn" data-open-mobile-nav="1" title="Open menu">${ICONS.menu}</button>
-                <span class="crumb-tag">OS // 2.3</span>
+                <span class="crumb-tag">OS // 2.4</span>
                 <span class="crumb-title">${esc(currentLabel)}</span>
               </div>
               <div class="status-group">
@@ -3030,7 +3440,16 @@ Return ONLY valid JSON:
       else if (t.id === "plan-custom-notes") this.state.planCustomNotes = t.value;
       else if (t.id === "macro-goal-protein") this.state.macroGoalProtein = Number(t.value) || 40;
       else if (t.id === "macro-goal-cal") this.state.macroGoalCalories = Number(t.value) || 550;
-      else if (t.id === "custom-mult-input") {
+      else if (t.id === "mp-target-pro") {
+        const v = Math.round(Number(t.value));
+        if (v > 0) { this.state.mealPlan.targets.protein = v; this.scheduleMealPlanSave(); }
+      } else if (t.id === "mp-target-cal") {
+        const v = Math.round(Number(t.value));
+        if (v > 0) { this.state.mealPlan.targets.calories = v; this.scheduleMealPlanSave(); }
+      } else if (t.id === "mp-pick-srv") {
+        const v = Number(t.value);
+        if (v >= 0.5 && v <= 12) this.state.mpDraftServings = Math.round(v * 2) / 2;
+      } else if (t.id === "custom-mult-input") {
         const val = Number(t.value);
         if (val >= 0.25 && val <= 10) { this.state.scaleMultiplier = val; this.render(); }
       } else if (t.id === "grocery-custom-input") this.state.groceryCustomItem = t.value;
@@ -3048,6 +3467,13 @@ Return ONLY valid JSON:
       if (t.id === "cook-recipe-select" || t.id === "macro-recipe-select") {
         this.state.selectedRecipeId = t.value;
         this.state.cookStepIdx = 0;
+        this.render();
+      } else if (t.id === "mp-pick-rcp") {
+        this.state.mpDraftRecipeId = t.value;
+      } else if (t.id === "mp-pick-slot") {
+        this.state.mpDraftSlot = t.value;
+      } else if (t.id === "mp-target-pro" || t.id === "mp-target-cal") {
+        await this.storage.saveMeta("meal_plan", this.state.mealPlan);
         this.render();
       } else if (t.id === "plan-oven-count") {
         this.state.ovenCount = Number(t.value) || 2;
@@ -3205,6 +3631,7 @@ Return ONLY valid JSON:
       if (btn.dataset.openScale) {
         this.state.selectedRecipeId = btn.dataset.openScale;
         this.state.scaleMultiplier = 1;
+        this.state.macroSubTab = "scaler";
         this.state.tab = "macros";
         this.render();
         return;
@@ -3359,7 +3786,114 @@ Return ONLY valid JSON:
         return;
       }
 
-      /* Macros */
+      /* Macros & Phase B 7-Day Meal-Prep Board */
+      if (btn.dataset.macroView) {
+        this.state.macroSubTab = btn.dataset.macroView;
+        this.render();
+        return;
+      }
+      if (btn.dataset.mpDayPick) {
+        const d = btn.dataset.mpDayPick;
+        this.state.mpSelectedDays = this.state.mpSelectedDays.includes(d)
+          ? this.state.mpSelectedDays.filter(x => x !== d)
+          : MEAL_DAYS.filter(x => x === d || this.state.mpSelectedDays.includes(x));
+        this.render();
+        return;
+      }
+      if (btn.dataset.mpPreset) {
+        const p = btn.dataset.mpPreset;
+        if (p === "weekdays") this.state.mpSelectedDays = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+        else if (p === "all") this.state.mpSelectedDays = [...MEAL_DAYS];
+        else this.state.mpSelectedDays = [];
+        this.render();
+        return;
+      }
+      if (btn.dataset.mpAdd) {
+        const rcpId = String(root.querySelector("#mp-pick-rcp")?.value || this.state.mpDraftRecipeId || "").trim();
+        const slot = String(root.querySelector("#mp-pick-slot")?.value || this.state.mpDraftSlot || "Lunch");
+        const srv = Math.max(0.5, Math.min(12, Math.round((Number(root.querySelector("#mp-pick-srv")?.value) || this.state.mpDraftServings || 1) * 2) / 2));
+        if (!rcpId || !this.state.recipes.some(r => r.id === rcpId)) {
+          this.toast("Select a recipe first.");
+          return;
+        }
+        if (!this.state.mpSelectedDays.length) {
+          this.toast("Select at least one day (Mon–Sun).");
+          return;
+        }
+        this.state.mpDraftRecipeId = rcpId;
+        this.state.mpDraftSlot = slot;
+        this.state.mpDraftServings = srv;
+        for (const day of this.state.mpSelectedDays) {
+          this.state.mealPlan.days[day].push({
+            id: uid("mp"),
+            recipeId: rcpId,
+            slot,
+            servings: srv
+          });
+        }
+        await this.storage.saveMeta("meal_plan", this.state.mealPlan);
+        this.toast(`Slotted to ${this.state.mpSelectedDays.join(", ")}`);
+        this.render();
+        return;
+      }
+      if (btn.dataset.mpAdj) {
+        const day = btn.dataset.day;
+        const entry = (this.state.mealPlan.days[day] || []).find(e => e.id === btn.dataset.mpAdj);
+        if (entry) {
+          const next = Math.round((Number(entry.servings) + Number(btn.dataset.delta)) * 2) / 2;
+          entry.servings = Math.max(0.5, Math.min(12, next));
+          await this.storage.saveMeta("meal_plan", this.state.mealPlan);
+          this.render();
+        }
+        return;
+      }
+      if (btn.dataset.mpDel) {
+        const day = btn.dataset.day;
+        this.state.mealPlan.days[day] = (this.state.mealPlan.days[day] || []).filter(e => e.id !== btn.dataset.mpDel);
+        await this.storage.saveMeta("meal_plan", this.state.mealPlan);
+        this.render();
+        return;
+      }
+      if (btn.dataset.mpCopyNext) {
+        const day = btn.dataset.mpCopyNext;
+        const idx = MEAL_DAYS.indexOf(day);
+        const nextDay = MEAL_DAYS[idx + 1];
+        if (nextDay && this.state.mealPlan.days[day]?.length) {
+          const clones = this.state.mealPlan.days[day].map(e => ({ ...e, id: uid("mp") }));
+          this.state.mealPlan.days[nextDay] = [...this.state.mealPlan.days[nextDay], ...clones];
+          await this.storage.saveMeta("meal_plan", this.state.mealPlan);
+          this.toast(`Copied ${day} meals → ${nextDay}`);
+          this.render();
+        }
+        return;
+      }
+      if (btn.dataset.mpClearDay) {
+        const day = btn.dataset.mpClearDay;
+        this.state.mealPlan.days[day] = [];
+        await this.storage.saveMeta("meal_plan", this.state.mealPlan);
+        this.toast(`Cleared ${day}`);
+        this.render();
+        return;
+      }
+      if (btn.dataset.mpClearWeek) {
+        this.openConfirm({
+          title: "Clear 7-Day Prep Board",
+          message: "Remove all slotted recipes across Monday through Sunday? Your daily protein and calorie targets will stay saved.",
+          confirmLabel: "Clear Week",
+          danger: true,
+          onConfirm: async () => {
+            for (const d of MEAL_DAYS) this.state.mealPlan.days[d] = [];
+            await this.storage.saveMeta("meal_plan", this.state.mealPlan);
+            this.toast("Weekly board cleared");
+            this.render();
+          }
+        });
+        return;
+      }
+      if (btn.dataset.mpPushGrocery) {
+        await this.buildGroceryFromMealPlan();
+        return;
+      }
       if (btn.dataset.setMult) { this.state.scaleMultiplier = Number(btn.dataset.setMult) || 1; this.render(); return; }
       if (btn.dataset.runMacroAi) { await this.runMacroOptimizer(); return; }
 
